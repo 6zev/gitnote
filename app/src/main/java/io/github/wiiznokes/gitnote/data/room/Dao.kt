@@ -5,6 +5,7 @@ import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Transaction
@@ -156,13 +157,20 @@ interface RepoDatabaseDao {
         }
 
         val sql = """
+            WITH RECURSIVE descendant_folders(folderPath) AS (
+                SELECT ?
+                UNION ALL
+                SELECT f.relativePath
+                FROM NoteFolders AS f
+                JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
+            )
             SELECT *,
                    CASE 
                        WHEN COUNT(*) OVER (PARTITION BY fileName) = 1 THEN 1
                        ELSE 0
                    END AS isUnique
             FROM Notes
-            WHERE parentPath = :currentNoteFolderRelativePath
+            WHERE parentPath IN (SELECT folderPath FROM descendant_folders)
             ORDER BY $sortColumn $order
         """.trimIndent()
 
@@ -198,6 +206,13 @@ interface RepoDatabaseDao {
         }
 
         val sql = """
+            WITH RECURSIVE descendant_folders(folderPath) AS (
+                SELECT ?
+                UNION ALL
+                SELECT f.relativePath
+                FROM NoteFolders AS f
+                JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
+            )
             SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score,
                    CASE 
                        WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
@@ -206,7 +221,7 @@ interface RepoDatabaseDao {
             FROM Notes
             JOIN NotesFts ON NotesFts.rowid = Notes.rowid
             WHERE
-                Notes.parentPath = :currentNoteFolderRelativePath
+                Notes.parentPath IN (SELECT folderPath FROM descendant_folders)
                 AND
                 NotesFts MATCH :query
             ORDER BY score DESC, $sortColumn $order
@@ -235,11 +250,23 @@ interface RepoDatabaseDao {
         }
 
         val sql = """
-            SELECT f.relativePath, f.id, COUNT(n.relativePath) as noteCount, fullName(f.relativePath) as folderName
-            FROM NoteFolders AS f
-            LEFT JOIN Notes AS n ON n.parentPath = f.relativePath
-            WHERE parentPath(f.relativePath) = ?
-            GROUP BY f.relativePath, f.id, folderName
+            WITH RECURSIVE tree(folderPath, rootPath) AS (
+                SELECT f.relativePath, f.relativePath
+                FROM NoteFolders AS f
+                WHERE parentPath(f.relativePath) = ?
+                UNION ALL
+                SELECT f.relativePath, t.rootPath
+                FROM NoteFolders AS f
+                JOIN tree AS t ON parentPath(f.relativePath) = t.folderPath
+            )
+            SELECT t.rootPath AS relativePath,
+                   f.id AS id,
+                   COUNT(n.relativePath) as noteCount,
+                   fullName(t.rootPath) as folderName
+            FROM tree AS t
+            JOIN NoteFolders AS f ON f.relativePath = t.rootPath
+            LEFT JOIN Notes AS n ON n.parentPath = t.folderPath
+            GROUP BY t.rootPath, f.id, folderName
             ORDER BY $sortColumn $order
         """.trimIndent()
 
@@ -354,6 +381,35 @@ interface RepoDatabaseDao {
 
     @Query("DELETE FROM NoteFolders WHERE relativePath IN (:relativePaths)")
     suspend fun deleteFoldersByPaths(relativePaths: List<String>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNoteFoldersIgnore(folders: List<NoteFolder>)
+
+    /**
+     * The grid lists the notes of the current folder *and* of its sub folders,
+     * which is resolved through the folder tree. A note created in a folder
+     * that is not indexed yet would be invisible, so every ancestor folder of
+     * the given notes is created here.
+     */
+    @Transaction
+    suspend fun ensureNoteFoldersFor(relativePaths: List<String>) {
+        val knownFolders = folderPaths().toHashSet()
+        val missing = mutableListOf<NoteFolder>()
+
+        relativePaths.forEach { relativePath ->
+            var parent = relativePath.substringBeforeLast("/", missingDelimiterValue = "")
+            while (parent.isNotEmpty()) {
+                if (knownFolders.add(parent)) {
+                    missing.add(NoteFolder.new(parent))
+                }
+                parent = parent.substringBeforeLast("/", missingDelimiterValue = "")
+            }
+        }
+
+        if (missing.isNotEmpty()) {
+            insertNoteFoldersIgnore(missing)
+        }
+    }
 
     /**
      * Applies everything the incremental indexer found in one transaction, so

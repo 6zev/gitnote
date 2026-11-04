@@ -8,6 +8,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Added
 
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
+- the release build is signed with the keystore provided by the `KEY_BASE64` / `KEY_ALIAS` / `KEY_PASSWORD` / `STORE_PASSWORD` secrets, so every release is signed with the same certificate without storing the key in the repository
+- the git author email is read from `/user/emails` when the token allows it, and falls back to the github noreply address
 
 ### Changed
 
@@ -20,6 +22,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 
 - markdown notes were displayed as raw text (no preview) when the read only mode was active
+- the notes of the sub folders were missing in the grid: at home every note of the repository is listed, and a folder lists its own notes and the ones of its sub folders
+- a note created in a folder that was not indexed yet was invisible until the next index
+- a commit could fail (or be refused by github) when no git email was known
 
 ## [26.10.2]
 

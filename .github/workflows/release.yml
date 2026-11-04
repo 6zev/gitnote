@@ -61,14 +61,19 @@ jobs:
           unzip -q "./android-ndk-${{ steps.versions.outputs.ndk }}-linux.zip"
           make SOURCE_DATE_EPOCH=0 NDK_PATH="$(pwd)/android-ndk-${{ steps.versions.outputs.ndk }}/toolchains/llvm/prebuilt/linux-x86_64/bin" DEBUG=0 -C app/src/main/rust build_install
 
-      - name: Retrieve the secret and decode it to a file and Build App
+      - name: Decode the signing key and Build App
         env:
           KEY_BASE64: ${{ secrets.KEY_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          STORE_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          echo $KEY_BASE64 | base64 --decode > app/key.jks
+          # the keystore is not in the repository: it must come from the secrets
+          if [ -z "$KEY_BASE64" ]; then
+            echo "::error::the KEY_BASE64 secret is missing, cannot sign the release"
+            exit 1
+          fi
+          echo "$KEY_BASE64" | base64 --decode > app/key.jks
 
           ./gradlew assembleRelease
 

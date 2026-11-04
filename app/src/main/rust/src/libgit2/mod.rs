@@ -240,9 +240,62 @@ pub fn signature() -> Option<(String, String)> {
     ))
 }
 
+/// libgit2 refuses to create a signature with an empty name or email, and the
+/// app can't always get them: a token without the `user:email` scope, or a
+/// github account without a public email, gives nothing. Fall back to a valid
+/// identity instead of failing the commit.
+fn sanitize_identity(name: &str, email: &str) -> (String, String) {
+    let name = if name.trim().is_empty() {
+        "gitnote".to_string()
+    } else {
+        name.trim().to_string()
+    };
+
+    let email = if email.trim().is_empty() {
+        let local_part = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect::<String>();
+
+        format!("{local_part}@users.noreply.github.com")
+    } else {
+        email.trim().to_string()
+    };
+
+    (name, email)
+}
+
+/// Stores the identity in the app git config (a file inside the app home dir),
+/// so `signature()` - and so the settings screen - can read it back on the next
+/// launch even when the provider doesn't give the email.
+fn persist_identity(repo: &Repository, name: &str, email: &str) {
+    let result = (|| -> Result<(), git2::Error> {
+        let mut config = repo.config()?;
+        // make the config writable, and write to the global one (a file inside
+        // the app home dir), not to the repository config of the user
+        config.open_level(git2::ConfigLevel::Global)?;
+        config.set_str("user.name", name)?;
+        config.set_str("user.email", email)?;
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        warn!("can't persist the git identity: {e}");
+    }
+}
+
 pub fn commit_all(name: &str, email: &str, message: &str) -> Result<(), Error> {
     let repo = REPO.lock().expect("repo lock");
     let repo = repo.as_ref().expect("repo");
+
+    let (name, email) = sanitize_identity(name, email);
+    persist_identity(repo, &name, &email);
 
     let mut index = repo.index().map_err(|e| Error::git2(e, "index"))?;
 
@@ -265,7 +318,7 @@ pub fn commit_all(name: &str, email: &str, message: &str) -> Result<(), Error> {
     // Get HEAD commit as parent, and Allow initial commit
     let parent_commit = repo.head().and_then(|r| r.peel_to_commit()).ok();
 
-    let sig = Signature::now(name, email).map_err(|e| Error::git2(e, "Signature::now"))?;
+    let sig = Signature::now(&name, &email).map_err(|e| Error::git2(e, "Signature::now"))?;
 
     // Create commit
     match parent_commit {

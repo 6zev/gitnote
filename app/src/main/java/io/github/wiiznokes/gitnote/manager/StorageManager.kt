@@ -263,6 +263,9 @@ class StorageManager {
             uiHelper.makeToast(message)
         }
 
+        // the grid resolves the notes of a folder through the folder tree, so
+        // every ancestor folder of the new path must exist in the database
+        dao.ensureNoteFoldersFor(listOf(new.relativePath))
         dao.insertNote(new.withFsMetadata(rootPath))
 
         success(Unit)
@@ -288,6 +291,7 @@ class StorageManager {
             uiHelper.makeToast(message)
         }
 
+        dao.ensureNoteFoldersFor(listOf(note.relativePath))
         dao.insertNote(note.withFsMetadata(rootPath))
 
         success(Unit)

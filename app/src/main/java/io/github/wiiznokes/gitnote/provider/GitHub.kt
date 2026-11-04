@@ -26,7 +26,7 @@ class GithubProvider : Provider {
     private val clientSecret = "12f3f4742855deaafb45e798bcc635608b9d6fe6"
 
     override fun getLaunchOAuthScreenUrl(): String {
-        return "https://github.com/login/oauth/authorize?client_id=$clientId&scope=repo"
+        return "https://github.com/login/oauth/authorize?client_id=$clientId&scope=repo+user:email"
     }
 
     override fun exchangeCodeForAccessToken(code: String): String {
@@ -235,12 +235,68 @@ class GithubProvider : Provider {
 
         val response = connection.inputStream.bufferedReader().use { it.readText() }
         val json = JSONObject(response)
+
+        val login = json.getString("login")
+        val id = json.optLong("id", 0L)
+
+        val email = json.optString("email", "")
+            .ifEmpty { fetchPrimaryEmail(token) }
+            .ifEmpty { noreplyEmail(id, login) }
+
         return UserInfo(
-            username = json.getString("login"),
+            username = login,
             name = json.optString("name", ""),
-            email = json.optString("email", ""),
+            email = email,
         )
     }
+
+    /**
+     * `/user` returns a null email for most accounts: the primary address is
+     * only exposed by `/user/emails`, which needs the `user:email` scope.
+     * Returns "" when the token doesn't have it (older tokens).
+     */
+    private fun fetchPrimaryEmail(token: String): String {
+        return try {
+            val url = URL("https://api.github.com/user/emails")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.setRequestProperty("Authorization", "token $token")
+            connection.setRequestProperty("Accept", "application/vnd.github.v3+json")
+
+            if (connection.responseCode !in 200..299) {
+                return ""
+            }
+
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            val emails = JSONArray(response)
+
+            var fallback = ""
+            for (i in 0 until emails.length()) {
+                val entry = emails.getJSONObject(i)
+                if (entry.optString("email", "").isEmpty()) continue
+                if (entry.optBoolean("primary", false) && entry.optBoolean("verified", false)) {
+                    return entry.getString("email")
+                }
+                if (fallback.isEmpty() && entry.optBoolean("verified", false)) {
+                    fallback = entry.getString("email")
+                }
+            }
+            fallback
+        } catch (e: Exception) {
+            e.printStackTrace()
+            ""
+        }
+    }
+
+    /**
+     * Github accepts its own "noreply" addresses for commits, this always works
+     * whatever the scopes of the token are.
+     */
+    private fun noreplyEmail(id: Long, login: String): String =
+        if (id > 0) "$id+$login@users.noreply.github.com"
+        else "$login@users.noreply.github.com"
 
     override fun addDeployKeyToRepo(
         token: String,

@@ -68,12 +68,18 @@ android {
     }
 
     signingConfigs {
+        // The release key is never stored in this repository (it would be
+        // public, and anybody could sign an update of the app with it). It is
+        // read from the environment: on CI the release workflow decodes the
+        // KEY_BASE64 secret into app/key.jks, locally set KEY_STORE_FILE (or
+        // put the keystore at app/key.jks). See BUILD.md.
         create("release") {
             // on powershell
             // $env:KEY_ALIAS = "var"
             keyAlias = System.getenv("KEY_ALIAS")
             keyPassword = System.getenv("KEY_PASSWORD")
-            storeFile = file("key.jks")
+            storeFile = System.getenv("KEY_STORE_FILE")?.let { rootProject.file(it) }
+                ?: file("key.jks")
             storePassword = System.getenv("STORE_PASSWORD")
         }
 
