@@ -34,14 +34,20 @@ Et voilà!
 
 ### Signing
 
-**The release keystore is not in this repository**: a keystore is a private key,
-anybody with a copy could sign an update of the app. It is provided through the
-environment:
+**No keystore is stored in this repository**: a keystore is a private key, so
+anybody with a copy could sign an update of the app. Both the release and the
+nightly builds read theirs from the environment:
 
-| where | how |
-|---|---|
-| CI (`release.yml`) | repository secrets: `KEY_BASE64` (the keystore, base64 encoded), `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD` |
-| locally | same variables in the environment, and the keystore either at `app/key.jks` or at the path given by `KEY_STORE_FILE` (absolute, or relative to the repository root) |
+| build type | app id | where the key comes from |
+|---|---|---|
+| `release` | `io.github.wiiznokes.gitnote` | secrets `KEY_BASE64`, `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD` (`release.yml`) |
+| `nightly`, `nightly-bis` | `...`.nightly, `...`.nightly_bis | secrets `NIGHTLY_KEY_BASE64`, `NIGHTLY_KEY_ALIAS`, `NIGHTLY_KEY_PASSWORD`, `NIGHTLY_STORE_PASSWORD` (`nightly.yml`) |
+| `debug` | `...`.debug | the standard machine debug key, nothing to configure |
+
+Locally, set the same variables and point `KEY_STORE_FILE` /
+`NIGHTLY_KEY_STORE_FILE` to the keystore (absolute, or relative to the
+repository root), or put it at `app/key.jks` / `app/nightly.jks` (both ignored by
+git).
 
 ```bash
 # generate a key (once)
@@ -49,7 +55,7 @@ keytool -genkeypair -keystore gitnote.jks -storetype PKCS12 \
   -alias gitnote -keyalg RSA -keysize 4096 -validity 10000 \
   -dname "CN=GitNote, O=GitNote, C=US"
 
-# put it in the github secrets (the first command asks for the base64 content)
+# put it in the github secrets
 base64 -w0 gitnote.jks | gh secret set KEY_BASE64
 gh secret set KEY_ALIAS --body gitnote
 gh secret set KEY_PASSWORD
@@ -63,12 +69,6 @@ KEY_STORE_FILE=/absolute/path/gitnote.jks KEY_ALIAS=gitnote \
 apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 ```
 
-Keep a backup of the keystore **and** of its passwords: without them you can not
-publish an update of an already installed app (the certificate has to match).
-
-The `nightly`, `nightly-bis` and `debug` build types use
-`app/nightly-signing-key.jks`, which is committed on purpose (alias `key0`,
-password `123456`): they have their own application id, so they never have to
-upgrade a release install, and a fixed key keeps them updatable between nightly
-builds. They are not meant to be published on a store.
-
+Keep a backup of the keystores **and** of their passwords: without them you can
+not publish an update of an already installed app (the certificate has to
+match), and the github secrets can not be read back.

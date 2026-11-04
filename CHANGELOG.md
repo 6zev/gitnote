@@ -8,7 +8,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Added
 
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
-- the release build is signed with the keystore provided by the `KEY_BASE64` / `KEY_ALIAS` / `KEY_PASSWORD` / `STORE_PASSWORD` secrets, so every release is signed with the same certificate without storing the key in the repository
+- no keystore is stored in the repository anymore: the release and the nightly builds take theirs from the `KEY_*` / `NIGHTLY_KEY_*` secrets, the debug build uses the standard machine debug key
 - the git author email is read from `/user/emails` when the token allows it, and falls back to the github noreply address
 
 ### Changed

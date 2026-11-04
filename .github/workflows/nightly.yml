@@ -62,7 +62,22 @@ jobs:
           unzip -q "./android-ndk-${{ steps.versions.outputs.ndk }}-linux.zip"
           make SOURCE_DATE_EPOCH=0 NDK_PATH="$(pwd)/android-ndk-${{ steps.versions.outputs.ndk }}/toolchains/llvm/prebuilt/linux-x86_64/bin" DEBUG=0 -C app/src/main/rust build_install
 
+      - name: Decode the nightly signing key
+        env:
+          NIGHTLY_KEY_BASE64: ${{ secrets.NIGHTLY_KEY_BASE64 }}
+        run: |
+          # the keystore is not in the repository: it must come from the secrets
+          if [ -z "$NIGHTLY_KEY_BASE64" ]; then
+            echo "::error::the NIGHTLY_KEY_BASE64 secret is missing, cannot sign the nightly build"
+            exit 1
+          fi
+          echo "$NIGHTLY_KEY_BASE64" | base64 --decode > app/nightly.jks
+
       - name: Build App
+        env:
+          NIGHTLY_KEY_ALIAS: ${{ secrets.NIGHTLY_KEY_ALIAS }}
+          NIGHTLY_KEY_PASSWORD: ${{ secrets.NIGHTLY_KEY_PASSWORD }}
+          NIGHTLY_STORE_PASSWORD: ${{ secrets.NIGHTLY_STORE_PASSWORD }}
         run: |
           ./gradlew assembleNightly
 

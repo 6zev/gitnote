@@ -83,12 +83,14 @@ android {
             storePassword = System.getenv("STORE_PASSWORD")
         }
 
-        // need this because debug key is machine dependent
+        // Same idea for the nightly variant: the key comes from the environment
+        // (the NIGHTLY_KEY_BASE64 secret on CI), never from the repository.
         create("nightly") {
-            keyAlias = "key0"
-            keyPassword = "123456"
-            storeFile = file("nightly-signing-key.jks")
-            storePassword = "123456"
+            keyAlias = System.getenv("NIGHTLY_KEY_ALIAS")
+            keyPassword = System.getenv("NIGHTLY_KEY_PASSWORD")
+            storeFile = System.getenv("NIGHTLY_KEY_STORE_FILE")?.let { rootProject.file(it) }
+                ?: file("nightly.jks")
+            storePassword = System.getenv("NIGHTLY_STORE_PASSWORD")
         }
     }
     buildTypes {
@@ -118,7 +120,8 @@ android {
 
         debug {
             applicationIdSuffix = ".debug"
-            signingConfig = signingConfigs.getByName("nightly")
+            // the machine generated debug key is enough here: a debug apk is not
+            // meant to update an install made by an other machine
         }
     }
 
