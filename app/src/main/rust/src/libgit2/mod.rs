@@ -245,13 +245,17 @@ pub fn signature() -> Option<(String, String)> {
 /// github account without a public email, gives nothing. Fall back to a valid
 /// identity instead of failing the commit.
 fn sanitize_identity(name: &str, email: &str) -> (String, String) {
-    let name = if name.trim().is_empty() {
+    // "null" is what the json parser of android returns for a null email, it
+    // can be stored by an older version of the app
+    let is_missing = |value: &str| value.trim().is_empty() || value.trim() == "null";
+
+    let name = if is_missing(name) {
         "gitnote".to_string()
     } else {
         name.trim().to_string()
     };
 
-    let email = if email.trim().is_empty() {
+    let email = if is_missing(email) {
         let local_part = name
             .chars()
             .map(|c| {

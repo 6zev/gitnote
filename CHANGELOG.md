@@ -27,7 +27,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - the notes of the sub folders were missing in the grid: at home every note of the repository is listed, and a folder lists its own notes and the ones of its sub folders
 - a note created in a folder that was not indexed yet was invisible until the next index
 - a commit could fail (or be refused by github) when no git email was known
-- the git author email is no longer stored as the literal `null` (that is what `JSONObject.optString` returns for a json null), and it is fetched again from the provider on the next launch when it is unknown
+- the git author email is no longer stored as the literal `null` (that is what `JSONObject.optString` returns for a json null): a value from the provider, or from the author of the existing commits, is used instead, and it is fetched again at the next launch when it is still unknown
 - the caret does not jump back to the top of a long note anymore when a text is selected with a long press (in that case the text field gives an older copy of the value, it is not used as is anymore)
 
 ## [26.10.2]

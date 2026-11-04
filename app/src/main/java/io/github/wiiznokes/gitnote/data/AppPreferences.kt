@@ -70,15 +70,20 @@ class AppPreferences(
         )
     }
 
+    /**
+     * The provider is tried first, then the author of the repo commits (it can
+     * be the only source of a usable address when the token has no `user:email`
+     * scope), and a value that is empty or the string "null" is never kept.
+     */
     suspend fun applyGitAuthorDefaults(userInfo: UserInfo?, author: GitAuthor?) {
         if (gitAuthorName.get().isMissingIdentity()) {
-            (userInfo?.username ?: author?.name)
-                ?.takeIf { !it.isMissingIdentity() }
+            listOfNotNull(userInfo?.username, author?.name)
+                .firstOrNull { !it.isMissingIdentity() }
                 ?.let { gitAuthorName.update(it) }
         }
         if (gitAuthorEmail.get().isMissingIdentity()) {
-            (userInfo?.email ?: author?.email)
-                ?.takeIf { !it.isMissingIdentity() }
+            listOfNotNull(userInfo?.email, author?.email)
+                .firstOrNull { !it.isMissingIdentity() }
                 ?.let { gitAuthorEmail.update(it) }
         }
     }
