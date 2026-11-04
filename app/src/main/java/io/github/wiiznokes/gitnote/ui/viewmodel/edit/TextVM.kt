@@ -142,11 +142,30 @@ open class TextVM() : ViewModel() {
     // todo: report this to google
     open fun onValueChange(v: TextFieldValue) {
 
-        if (history.size == 1 && content.value.text == v.text) {
-            _content.value = v.copy()
-            history[0] = HistoryItem(v.copy())
+        val current = _content.value
+
+        // Only the selection changed: caret move, long press to select a word,
+        // copy... In that case the TextField gives us an internal copy of the
+        // value (see the comment above), which is older than the current state.
+        // Taking it as is moves the caret back to where that copy was, and the
+        // field then scrolls back to the top of a long note. So keep our own
+        // text and only take the selection.
+        if (v.text == current.text) {
+
+            val reconciled = current.copy(
+                selection = v.selection,
+                composition = v.composition,
+            )
+
+            _content.value = reconciled
+
+            if (history.size == 1) {
+                history[0] = HistoryItem(reconciled)
+            }
+
             return
         }
+
         _content.value = v.copy()
 
         val historyManager = historyManager.value

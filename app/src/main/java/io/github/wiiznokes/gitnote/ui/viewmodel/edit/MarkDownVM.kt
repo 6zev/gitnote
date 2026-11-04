@@ -23,6 +23,14 @@ class MarkDownVM : TextVM {
     ) : super(editType, previousNote, name, content)
 
     override fun onValueChange(v: TextFieldValue) {
+        // A long press (to select and copy) only changes the selection: the
+        // smart editor must not touch it, otherwise it rewrites the text and
+        // the selection of the note under the finger.
+        if (v.text == content.value.text) {
+            super.onValueChange(v)
+            return
+        }
+
         val newValue = markdownSmartEditor(content.value, v)
         super.onValueChange(newValue)
     }

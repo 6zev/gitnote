@@ -1,6 +1,7 @@
 package io.github.wiiznokes.gitnote.ui.screen.app.edit
 
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.wiiznokes.gitnote.R
+import io.github.wiiznokes.gitnote.ui.component.GetStringDialog
 import io.github.wiiznokes.gitnote.ui.component.SimpleButton
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import io.github.wiiznokes.gitnote.ui.viewmodel.edit.TextVM
@@ -88,6 +90,20 @@ fun DefaultRow(
 
         val bottomSheetExpanded = rememberSaveable { mutableStateOf(false) }
 
+        val customExtensionDialog = rememberSaveable { mutableStateOf(false) }
+
+        GetStringDialog(
+            expanded = customExtensionDialog,
+            label = stringResource(R.string.custom_extension_label),
+            actionText = stringResource(R.string.save),
+            onValidation = { value ->
+                val extension = value.trim().removePrefix(".").trim()
+                if (extension.isNotEmpty()) {
+                    onExtensionChange(FileExtension.match(extension))
+                }
+            }
+        )
+
         if (bottomSheetExpanded.value) {
             ModalBottomSheet(onDismissRequest = { bottomSheetExpanded.value = false }) {
                 Text(
@@ -113,6 +129,7 @@ fun DefaultRow(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -125,6 +142,14 @@ fun DefaultRow(
                             },
                         )
                     }
+
+                    SimpleButton(
+                        text = stringResource(R.string.custom_extension),
+                        onClick = {
+                            bottomSheetExpanded.value = false
+                            customExtensionDialog.value = true
+                        },
+                    )
                 }
             }
         }

@@ -10,6 +10,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
 - no keystore is stored in the repository anymore: the release and the nightly builds take theirs from the `KEY_*` / `NIGHTLY_KEY_*` secrets, the debug build uses the standard machine debug key
 - the git author email is read from `/user/emails` when the token allows it, and falls back to the github noreply address
+- notes can use source code and config extensions (`.py`, `.go`, `.rs`, `.js`, `.ts`, `.java`, `.kt`, `.c`, `.cpp`, `.cs`, `.php`, `.rb`, `.sh`, `.sql`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.xml`, `.lua`, ...), they are edited in a monospace font, and the `Other…` entry lets any other extension be typed
 
 ### Changed
 
@@ -25,6 +26,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - the notes of the sub folders were missing in the grid: at home every note of the repository is listed, and a folder lists its own notes and the ones of its sub folders
 - a note created in a folder that was not indexed yet was invisible until the next index
 - a commit could fail (or be refused by github) when no git email was known
+- the caret does not jump back to the top of a long note anymore when a text is selected with a long press (in that case the text field gives an older copy of the value, it is not used as is anymore)
 
 ## [26.10.2]
 

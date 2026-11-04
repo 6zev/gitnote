@@ -160,6 +160,8 @@
     <string name="extension">Extension: %1$s</string>
     <string name="parent_path">Parent folder: %1$s</string>
     <string name="change_extension">Change the extension of this note</string>
+    <string name="custom_extension">Other…</string>
+    <string name="custom_extension_label">Extension (for example py, go, rs…)</string>
     <string name="pick_folder">Pick this folder</string>
     <string name="public_key">Public key</string>
     <string name="load_from_file">Load from file</string>
