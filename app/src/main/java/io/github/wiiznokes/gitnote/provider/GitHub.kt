@@ -239,15 +239,25 @@ class GithubProvider : Provider {
         val login = json.getString("login")
         val id = json.optLong("id", 0L)
 
-        val email = json.optString("email", "")
+        val email = json.stringOrEmpty("email")
             .ifEmpty { fetchPrimaryEmail(token) }
             .ifEmpty { noreplyEmail(id, login) }
 
         return UserInfo(
             username = login,
-            name = json.optString("name", ""),
+            name = json.stringOrEmpty("name"),
             email = email,
         )
+    }
+
+    /**
+     * `JSONObject.optString` returns the *string* "null" when the value is a
+     * json null (github returns a null email for most accounts), which was
+     * then stored as the git author email.
+     */
+    private fun JSONObject.stringOrEmpty(name: String): String {
+        val value = optString(name, "")
+        return if (value == "null") "" else value
     }
 
     /**

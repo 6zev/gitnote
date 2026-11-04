@@ -17,6 +17,7 @@ import io.github.wiiznokes.gitnote.helper.NameValidation
 import io.github.wiiznokes.gitnote.helper.NoteSaver
 import io.github.wiiznokes.gitnote.helper.UiHelper
 import io.github.wiiznokes.gitnote.manager.StorageManager
+import io.github.wiiznokes.gitnote.manager.isExtensionSupportedCached
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
 import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
@@ -62,6 +63,46 @@ open class TextVM() : ViewModel() {
     private val _content = mutableStateOf(TextFieldValue())
     val content: State<TextFieldValue> get() = _content
 
+    /**
+     * The extension of the note. It is shown in the title field (`name.txt`) so
+     * that it can be changed as fast as the name: the file is renamed on save.
+     */
+    private val _extension = mutableStateOf<FileExtension>(FileExtension.Txt())
+    val extension: State<FileExtension> get() = _extension
+
+    /** What the title field displays: `name.extension` */
+    private val _title = mutableStateOf(TextFieldValue(""))
+    val title: State<TextFieldValue> get() = _title
+
+    private fun syncTitle() {
+        val text = "${name.value.text}.${_extension.value.text}"
+        // the caret goes after the name (not after the extension): renaming the
+        // note is more common than changing its extension
+        _title.value = TextFieldValue(text, selection = TextRange(name.value.text.length))
+    }
+
+    /**
+     * The user edits `name.extension` in one field: everything before the last
+     * dot is the name, everything after is the extension (which is written back
+     * on the file when the note is saved).
+     */
+    fun onTitleChange(v: TextFieldValue) {
+        _title.value = v
+
+        val text = v.text
+        val dot = text.lastIndexOf('.')
+
+        if (dot > 0) {
+            name.value = TextFieldValue(text.substring(0, dot))
+            val extension = text.substring(dot + 1)
+            if (extension.isNotEmpty()) {
+                _extension.value = FileExtension.match(extension)
+            }
+        } else {
+            name.value = TextFieldValue(text)
+        }
+    }
+
     private data class HistoryItem(
         val v: TextFieldValue,
         val flagDoNotRemove: Boolean = false,
@@ -89,6 +130,8 @@ open class TextVM() : ViewModel() {
         this.name = previousNote.nameWithoutExtension().let {
             mutableStateOf(TextFieldValue(it, selection = TextRange(it.length)))
         }
+        _extension.value = previousNote.fileExtension()
+        syncTitle()
 
         val textFieldValue = TextFieldValue(
             previousNote.content,
@@ -113,6 +156,8 @@ open class TextVM() : ViewModel() {
         this.editType = editType
         this.previousNote = previousNote
         this.name = mutableStateOf(TextFieldValue(name, selection = TextRange(name.length)))
+        _extension.value = previousNote.fileExtension()
+        syncTitle()
         val textFieldValue = TextFieldValue(
             content,
             selection = TextRange(0)
@@ -309,7 +354,7 @@ open class TextVM() : ViewModel() {
             EditType.Create -> create(
                 parentPath = previousNote.parentFolderPath(),
                 name = name.value.text,
-                fileExtension = previousNote.fileExtension(),
+                fileExtension = _extension.value,
                 content = content.value.text,
                 id = previousNote.id
             ).onSuccess {
@@ -322,65 +367,12 @@ open class TextVM() : ViewModel() {
                 previousNote = previousNote,
                 parentPath = previousNote.parentFolderPath(),
                 name = name.value.text,
-                fileExtension = previousNote.fileExtension(),
+                fileExtension = _extension.value,
                 content = content.value.text,
             ).onSuccess {
                 previousNote = it
                 onSuccess()
             }
-        }
-    }
-
-    /**
-     * Renames the note with another extension (e.g. .md <-> .txt), keeping the
-     * name and the content. The file is renamed on disk, so the note keeps
-     * working with the desktop editors.
-     */
-    fun renameExtension(newExtension: FileExtension, onSuccess: () -> Unit) {
-
-        if (newExtension.text == previousNote.fileExtension().text) {
-            onSuccess()
-            return
-        }
-
-        val name = NameValidation.removeEndingWhiteSpace(name.value.text)
-
-        if (!NameValidation.check(name)) {
-            uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_name))
-            return
-        }
-
-        if (!NameValidation.check(newExtension.text)) {
-            uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_extension))
-            return
-        }
-
-        val relativePath = "${previousNote.parentFolderPath()}/$name.${newExtension.text}"
-
-        val newNote = Note.new(
-            relativePath = relativePath,
-            content = content.value.text,
-            id = previousNote.id,
-        )
-
-        if (newNote.toFileFs(prefs.repoPathBlocking()).exist()) {
-            uiHelper.makeToast(uiHelper.getString(R.string.error_file_already_exist))
-            return
-        }
-
-        CoroutineScope(Dispatchers.IO).launch {
-            storageManager.updateNote(new = newNote, previous = previousNote)
-                .onSuccess {
-                    previousNote = newNote
-                    editType = EditType.Update
-                    uiHelper.makeToast(uiHelper.getString(R.string.success_note_update))
-                    withContext(Dispatchers.Main) {
-                        onSuccess()
-                    }
-                }
-                .onFailure {
-                    uiHelper.makeToast(it.message)
-                }
         }
     }
 
@@ -403,7 +395,9 @@ open class TextVM() : ViewModel() {
             return failure(DataFormatException("name invalid: $name"))
         }
 
-        if (!NameValidation.check(fileExtension.text)) {
+        if (!NameValidation.check(fileExtension.text)
+            || !isExtensionSupportedCached(fileExtension.text)
+        ) {
             uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_extension))
             return failure(DataFormatException("extension invalid: $name"))
         }
@@ -462,7 +456,9 @@ open class TextVM() : ViewModel() {
             return failure(DataFormatException("name invalid: $name"))
         }
 
-        if (!NameValidation.check(fileExtension.text)) {
+        if (!NameValidation.check(fileExtension.text)
+            || !isExtensionSupportedCached(fileExtension.text)
+        ) {
             uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_extension))
             return failure(DataFormatException("extension invalid: $name"))
         }
@@ -492,6 +488,7 @@ open class TextVM() : ViewModel() {
 
     fun isPreviousNoteTheSame(): Boolean =
         previousNote.nameWithoutExtension() == NameValidation.removeEndingWhiteSpace(name.value.text)
+                && previousNote.fileExtension().text == _extension.value.text
                 && previousNote.content == content.value.text
 
     override fun onCleared() {

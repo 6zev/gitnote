@@ -65,22 +65,31 @@ class AppPreferences(
 
     suspend fun gitAuthor(): GitAuthor {
         return GitAuthor(
-            name = gitAuthorName.get().ifEmpty { DEFAULT_USERNAME },
-            email = gitAuthorEmail.get()
+            name = gitAuthorName.get().takeIf { !it.isMissingIdentity() } ?: DEFAULT_USERNAME,
+            email = gitAuthorEmail.get().takeIf { !it.isMissingIdentity() } ?: ""
         )
     }
 
     suspend fun applyGitAuthorDefaults(userInfo: UserInfo?, author: GitAuthor?) {
-        if (gitAuthorName.get().isEmpty()) {
-            (userInfo?.username ?: author?.name)?.let {
-                gitAuthorName.update(it)
-            }
+        if (gitAuthorName.get().isMissingIdentity()) {
+            (userInfo?.username ?: author?.name)
+                ?.takeIf { !it.isMissingIdentity() }
+                ?.let { gitAuthorName.update(it) }
         }
-        if (gitAuthorEmail.get().isEmpty()) {
-            (userInfo?.email ?: author?.email)?.let {
-                gitAuthorEmail.update(it)
-            }
+        if (gitAuthorEmail.get().isMissingIdentity()) {
+            (userInfo?.email ?: author?.email)
+                ?.takeIf { !it.isMissingIdentity() }
+                ?.let { gitAuthorEmail.update(it) }
         }
+    }
+
+    /**
+     * True when the value can not be used as a git identity. "null" is the
+     * string that `JSONObject.optString` returns for a json null, some versions
+     * of the app stored it.
+     */
+    suspend fun isGitAuthorMissing(): Boolean {
+        return gitAuthorName.get().isMissingIdentity() || gitAuthorEmail.get().isMissingIdentity()
     }
 
     val userPassUsername = stringPreference("userPassUsername", "")
@@ -186,3 +195,5 @@ enum class StorageConfig {
     App,
     Device
 }
+
+fun String?.isMissingIdentity(): Boolean = this.isNullOrEmpty() || this == "null"

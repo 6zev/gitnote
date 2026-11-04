@@ -147,9 +147,11 @@ fun EditScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(nameFocusRequester),
-                        value = vm.name.value,
+                        // `name.extension`: the extension is edited here, and the
+                        // file is renamed on save
+                        value = vm.title.value,
                         onValueChange = {
-                            vm.name.value = it
+                            vm.onTitleChange(it)
                         },
                         readOnly = isReadOnlyModeActive,
                         singleLine = true,
@@ -260,9 +262,6 @@ fun EditScreen(
                         DefaultRow(
                             vm = vm,
                             isReadOnlyModeActive = isReadOnlyModeActive,
-                            onExtensionChange = {
-                                vm.renameExtension(it, onSuccess = onFinished)
-                            },
                             leftContent = {
                                 SmallButton(
                                     onClick = {
@@ -282,9 +281,6 @@ fun EditScreen(
                     DefaultRow(
                         vm = vm,
                         isReadOnlyModeActive = isReadOnlyModeActive,
-                        onExtensionChange = {
-                            vm.renameExtension(it, onSuccess = onFinished)
-                        },
                     )
                 }
             }

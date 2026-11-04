@@ -10,7 +10,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
 - no keystore is stored in the repository anymore: the release and the nightly builds take theirs from the `KEY_*` / `NIGHTLY_KEY_*` secrets, the debug build uses the standard machine debug key
 - the git author email is read from `/user/emails` when the token allows it, and falls back to the github noreply address
-- notes can use source code and config extensions (`.py`, `.go`, `.rs`, `.js`, `.ts`, `.java`, `.kt`, `.c`, `.cpp`, `.cs`, `.php`, `.rb`, `.sh`, `.sql`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.xml`, `.lua`, ...), they are edited in a monospace font, and the `Other…` entry lets any other extension be typed
+- the title field of the editor shows the extension too (`note.txt`): the extension is changed there, the file is renamed on save (the extension picker of the sheet is gone)
+- notes can use source code and config extensions (`.py`, `.go`, `.rs`, `.js`, `.ts`, `.java`, `.kt`, `.c`, `.cpp`, `.cs`, `.php`, `.rb`, `.sh`, `.sql`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.xml`, `.lua`, ...), they are edited in a monospace font
 
 ### Changed
 
@@ -26,6 +27,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - the notes of the sub folders were missing in the grid: at home every note of the repository is listed, and a folder lists its own notes and the ones of its sub folders
 - a note created in a folder that was not indexed yet was invisible until the next index
 - a commit could fail (or be refused by github) when no git email was known
+- the git author email is no longer stored as the literal `null` (that is what `JSONObject.optString` returns for a json null), and it is fetched again from the provider on the next launch when it is unknown
 - the caret does not jump back to the top of a long note anymore when a text is selected with a long press (in that case the text field gives an older copy of the value, it is not used as is anymore)
 
 ## [26.10.2]
