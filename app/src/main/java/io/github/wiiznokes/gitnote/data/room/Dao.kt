@@ -13,7 +13,7 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import io.github.wiiznokes.gitnote.data.platform.NodeFs
 import io.github.wiiznokes.gitnote.manager.Progress
-import io.github.wiiznokes.gitnote.manager.isExtensionSupportedLib
+import io.github.wiiznokes.gitnote.manager.isExtensionSupportedCached
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import io.github.wiiznokes.gitnote.ui.model.SortOrder
 import io.github.wiiznokes.gitnote.ui.screen.app.DrawerFolderModel
@@ -25,7 +25,8 @@ import java.nio.ByteOrder
 
 private const val TAG = "Dao"
 
-private const val LIMIT_FILE_SIZE_DB = 2 * 1024 * 1024
+/** Notes bigger than this are not indexed at all. */
+internal const val LIMIT_FILE_SIZE_DB = 2L * 1024 * 1024
 
 @Dao
 interface RepoDatabaseDao {
@@ -63,7 +64,7 @@ interface RepoDatabaseDao {
 
                 when (nodeFs) {
                     is NodeFs.File -> {
-                        if (!isExtensionSupportedLib(nodeFs.extension.text)) {
+                        if (!isExtensionSupportedCached(nodeFs.extension.text)) {
                             //Log.d(TAG, "skipped ${nodeFs.path} because extension not supported")
                             return@forEachNodeFs
                         }
@@ -78,11 +79,14 @@ interface RepoDatabaseDao {
                         }
 
                         val relativePath = nodeFs.path.substring(startIndex = rootLength)
+                        val fsModifiedTimeMillis = nodeFs.lastModifiedTime().toMillis()
                         val note = Note.new(
                             relativePath = relativePath,
                             lastModifiedTimeMillis = timestamps[relativePath]
-                                ?: nodeFs.lastModifiedTime().toMillis(),
+                                ?: fsModifiedTimeMillis,
                             content = nodeFs.readText(),
+                            fsModifiedTimeMillis = fsModifiedTimeMillis,
+                            sizeBytes = fileSize,
                         )
 
                         notes.add(note)
@@ -152,17 +156,13 @@ interface RepoDatabaseDao {
         }
 
         val sql = """
-            WITH notes_with_filename AS (
-                SELECT *, fullName(relativePath) AS fileName
-                FROM Notes
-                WHERE relativePath LIKE :currentNoteFolderRelativePath || '%'
-            )
             SELECT *,
                    CASE 
                        WHEN COUNT(*) OVER (PARTITION BY fileName) = 1 THEN 1
                        ELSE 0
                    END AS isUnique
-            FROM notes_with_filename
+            FROM Notes
+            WHERE parentPath = :currentNoteFolderRelativePath
             ORDER BY $sortColumn $order
         """.trimIndent()
 
@@ -198,21 +198,17 @@ interface RepoDatabaseDao {
         }
 
         val sql = """
-            WITH notes_with_filename AS (
-                SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score, fullName(Notes.relativePath) as fileName
-                FROM Notes
-                JOIN NotesFts ON NotesFts.rowid = Notes.rowid
-                WHERE
-                    Notes.relativePath LIKE :currentNoteFolderRelativePath || '%'
-                    AND
-                    NotesFts MATCH :query
-            )
-            SELECT *,
+            SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score,
                    CASE 
-                       WHEN COUNT(*) OVER (PARTITION BY fileName) = 1 THEN 1
+                       WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
                        ELSE 0
                    END AS isUnique
-            FROM notes_with_filename
+            FROM Notes
+            JOIN NotesFts ON NotesFts.rowid = Notes.rowid
+            WHERE
+                Notes.parentPath = :currentNoteFolderRelativePath
+                AND
+                NotesFts MATCH :query
             ORDER BY score DESC, $sortColumn $order
         """.trimIndent()
 
@@ -241,7 +237,7 @@ interface RepoDatabaseDao {
         val sql = """
             SELECT f.relativePath, f.id, COUNT(n.relativePath) as noteCount, fullName(f.relativePath) as folderName
             FROM NoteFolders AS f
-            LEFT JOIN Notes AS n ON n.relativePath LIKE f.relativePath || '%'
+            LEFT JOIN Notes AS n ON n.parentPath = f.relativePath
             WHERE parentPath(f.relativePath) = ?
             GROUP BY f.relativePath, f.id, folderName
             ORDER BY $sortColumn $order
@@ -331,8 +327,58 @@ interface RepoDatabaseDao {
     @Insert
     suspend fun insertNotes(notes: List<Note>)
 
+    @Upsert
+    suspend fun upsertNotes(notes: List<Note>)
+
     @Delete
     suspend fun removeNote(note: Note)
+
+    /**
+     * Lightweight projection used by the incremental indexer: it only needs to
+     * know the file system state of every already indexed note.
+     */
+    data class NoteIndexRow(
+        val relativePath: String,
+        val fsModifiedTimeMillis: Long,
+        val sizeBytes: Long,
+    )
+
+    @Query("SELECT relativePath, fsModifiedTimeMillis, sizeBytes FROM Notes")
+    suspend fun noteIndexRows(): List<NoteIndexRow>
+
+    @Query("SELECT relativePath FROM NoteFolders")
+    suspend fun folderPaths(): List<String>
+
+    @Query("DELETE FROM Notes WHERE relativePath IN (:relativePaths)")
+    suspend fun deleteNotesByPaths(relativePaths: List<String>)
+
+    @Query("DELETE FROM NoteFolders WHERE relativePath IN (:relativePaths)")
+    suspend fun deleteFoldersByPaths(relativePaths: List<String>)
+
+    /**
+     * Applies everything the incremental indexer found in one transaction, so
+     * the database can never be left half updated.
+     */
+    @Transaction
+    suspend fun applyIndexChanges(
+        upsertedNotes: List<Note>,
+        insertedFolders: List<NoteFolder>,
+        deletedNotePaths: List<String>,
+        deletedFolderPaths: List<String>,
+    ) {
+        if (upsertedNotes.isNotEmpty()) {
+            upsertNotes(upsertedNotes)
+        }
+        if (insertedFolders.isNotEmpty()) {
+            insertFolders(insertedFolders)
+        }
+        if (deletedNotePaths.isNotEmpty()) {
+            deleteNotesByPaths(deletedNotePaths)
+        }
+        if (deletedFolderPaths.isNotEmpty()) {
+            deleteFoldersByPaths(deletedFolderPaths)
+        }
+    }
 
     @Query("DELETE  FROM NoteFolders")
     suspend fun removeAllNoteFolder()

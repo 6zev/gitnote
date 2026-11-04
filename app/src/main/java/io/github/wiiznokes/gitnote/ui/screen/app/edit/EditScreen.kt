@@ -258,6 +258,9 @@ fun EditScreen(
                         DefaultRow(
                             vm = vm,
                             isReadOnlyModeActive = isReadOnlyModeActive,
+                            onExtensionChange = {
+                                vm.renameExtension(it, onSuccess = onFinished)
+                            },
                             leftContent = {
                                 SmallButton(
                                     onClick = {
@@ -277,6 +280,9 @@ fun EditScreen(
                     DefaultRow(
                         vm = vm,
                         isReadOnlyModeActive = isReadOnlyModeActive,
+                        onExtensionChange = {
+                            vm.renameExtension(it, onSuccess = onFinished)
+                        },
                     )
                 }
             }

@@ -20,7 +20,11 @@ private const val TAG = "RepoDatabase"
 
 @Database(
     entities = [NoteFolder::class, Note::class, NoteFts::class],
-    version = 2
+    // v3: Note got parentPath / fileName / fsModifiedTimeMillis / sizeBytes + indices.
+    // The database is only a derived index of the git worktree: it is always
+    // rebuildable from the files, so a destructive migration is safe here (the
+    // callback below resets the commit marker, which triggers a full re-index).
+    version = 3
 )
 abstract class RepoDatabase : RoomDatabase() {
 

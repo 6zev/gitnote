@@ -55,6 +55,9 @@ class MainViewModel : ViewModel() {
         prefs.applyGitAuthorDefaults(null, gitManager.currentSignature())
 
         CoroutineScope(Dispatchers.IO).launch {
+            // local index first (fast, so the notes show up quickly), then the
+            // network sync which can take a while
+            storageManager.updateDatabase()
             storageManager.updateDatabaseAndRepo()
         }
 

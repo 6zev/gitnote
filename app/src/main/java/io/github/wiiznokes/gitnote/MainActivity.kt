@@ -6,8 +6,17 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.olshevski.navigation.reimagined.AnimatedNavHost
 import dev.olshevski.navigation.reimagined.NavBackHandler
@@ -27,7 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -55,24 +64,46 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = dynamicColor
             ) {
 
-                val startDestination: Destination = remember {
-                    if (runBlocking { vm.tryInit() }) {
-                        Destination.App(AppDestination.Grid)
-                    } else Destination.Setup(SetupDestination.Main)
+                // The repository is opened (and the index loaded) in background:
+                // doing it on the main thread made the whole start up janky.
+                var startDestination: Destination? by remember {
+                    mutableStateOf<Destination?>(null)
+                }
+
+                LaunchedEffect(Unit) {
+                    startDestination = withContext(Dispatchers.IO) {
+                        if (vm.tryInit()) {
+                            Destination.App(AppDestination.Grid)
+                        } else {
+                            Destination.Setup(SetupDestination.Main)
+                        }
+                    }
+                }
+
+                val destination = startDestination
+
+                if (destination == null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                    return@GitNoteTheme
                 }
 
                 val navController =
-                    rememberNavController(startDestination = startDestination)
+                    rememberNavController(startDestination = destination)
 
                 NavBackHandler(navController)
 
                 AnimatedNavHost(
                     controller = navController
-                ) { destination ->
-                    when (destination) {
+                ) { navDestination ->
+                    when (navDestination) {
                         is Destination.Setup -> {
                             SetupNav(
-                                startDestination = destination.setupDestination,
+                                startDestination = navDestination.setupDestination,
                                 authFlow = authFlow,
                                 onSetupSuccess = {
                                     navController.popUpTo(
@@ -87,7 +118,7 @@ class MainActivity : ComponentActivity() {
 
 
                         is Destination.App -> AppScreen(
-                            appDestination = destination.appDestination,
+                            appDestination = navDestination.appDestination,
                             onCloseRepo = {
                                 navController.popAll()
                                 navController.navigate(Destination.Setup(SetupDestination.Main))
@@ -96,6 +127,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * The notes are written on disk immediately, but the git commit is
+     * debounced: flush it when the app is no longer in the foreground.
+     */
+    override fun onStop() {
+        super.onStop()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            MyApp.appModule.storageManager.flushPendingCommit()
         }
     }
 

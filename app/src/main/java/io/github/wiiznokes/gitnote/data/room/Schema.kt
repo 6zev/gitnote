@@ -3,6 +3,7 @@ package io.github.wiiznokes.gitnote.data.room
 import android.os.Parcelable
 import androidx.room.Entity
 import androidx.room.Fts4
+import androidx.room.Index
 import io.github.wiiznokes.gitnote.BuildConfig
 import io.github.wiiznokes.gitnote.data.platform.NodeFs
 import io.github.wiiznokes.gitnote.data.removeFirstAndLastSlash
@@ -69,13 +70,33 @@ data class NoteFolder(
 @Entity(
     tableName = "Notes",
     primaryKeys = ["relativePath"],
+    indices = [
+        Index(value = ["parentPath", "fileName"]),
+        Index(value = ["parentPath", "lastModifiedTimeMillis"]),
+    ],
 )
 @Parcelize
 data class Note(
     val relativePath: String,
     val content: String,
     val lastModifiedTimeMillis: Long,
-    val id: Int
+    val id: Int,
+    /**
+     * Cached, denormalized path parts. They are stored in the table so the
+     * grid queries can use an index instead of calling a sql function on
+     * every row (and instead of a `LIKE 'path%'` scan).
+     */
+    val parentPath: String = relativePath.substringBeforeLast("/", missingDelimiterValue = ""),
+    val fileName: String = relativePath.substringAfterLast("/"),
+    /**
+     * File system mtime, used by the incremental indexer to know if the
+     * content of the note must be read again. 0 = unknown (will be read).
+     */
+    val fsModifiedTimeMillis: Long = 0L,
+    /**
+     * File size in bytes, -1 = unknown (will be read).
+     */
+    val sizeBytes: Long = -1L,
 ) : Parcelable, Serializable {
 
     companion object {
@@ -83,13 +104,20 @@ data class Note(
             relativePath: String,
             content: String = "",
             lastModifiedTimeMillis: Long = Instant.now().toEpochMilli(),
-            id: Int = RepoDatabase.generateUid()
+            id: Int = RepoDatabase.generateUid(),
+            fsModifiedTimeMillis: Long = 0L,
+            sizeBytes: Long = -1L,
         ): Note {
+            val cleanRelativePath = removeFirstAndLastSlash(relativePath)
             return Note(
-                relativePath = removeFirstAndLastSlash(relativePath),
+                relativePath = cleanRelativePath,
                 content = content,
                 lastModifiedTimeMillis = lastModifiedTimeMillis,
                 id = id,
+                parentPath = cleanRelativePath.substringBeforeLast("/", missingDelimiterValue = ""),
+                fileName = cleanRelativePath.substringAfterLast("/"),
+                fsModifiedTimeMillis = fsModifiedTimeMillis,
+                sizeBytes = sizeBytes,
             )
         }
     }
@@ -98,7 +126,12 @@ data class Note(
         return relativePath.substringAfterLast("/")
     }
 
-    fun parentPath(): String {
+    /**
+     * Named `parentFolderPath` and not `parentPath` because the entity already
+     * exposes a `parentPath` column: room would see two candidate getters for
+     * the same property.
+     */
+    fun parentFolderPath(): String {
         return relativePath.substringBeforeLast("/", missingDelimiterValue = "")
     }
 
@@ -119,7 +152,7 @@ data class Note(
         if (BuildConfig.DEBUG) {
             require(relativePath.isNotEmpty())
             requireNotEndOrStartWithSlash(relativePath)
-            requireNotEndOrStartWithSlash(parentPath())
+            requireNotEndOrStartWithSlash(parentFolderPath())
             requireNotEndOrStartWithSlash(fullName())
             requireNotEndOrStartWithSlash(nameWithoutExtension())
         }

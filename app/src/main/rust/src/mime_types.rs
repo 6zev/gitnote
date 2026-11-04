@@ -1,6 +1,7 @@
 use include_lines::include_lines;
 
 // important: 0 is reserved for None
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtensionType {
     Text = 1,
     Markdown = 2,
@@ -10,11 +11,14 @@ pub fn extension_type(extension: &str) -> Option<ExtensionType> {
     let text_extensions = include_lines!("./supported_extensions/text.txt");
     let markdown_extensions = include_lines!("./supported_extensions/markdown.txt");
 
-    if text_extensions.binary_search(&extension).is_ok() {
-        return Some(ExtensionType::Text);
-    }
+    // markdown first: an extension must never be classified as plain text
+    // when it is a markdown one (e.g. "md" used to be listed in text.txt too,
+    // which made .md notes open in the raw text editor without preview)
     if markdown_extensions.binary_search(&extension).is_ok() {
         return Some(ExtensionType::Markdown);
+    }
+    if text_extensions.binary_search(&extension).is_ok() {
+        return Some(ExtensionType::Text);
     }
     None
 }
@@ -34,6 +38,18 @@ mod test {
         assert!(is_extension_supported("md"));
         assert!(is_extension_supported("txt"));
         assert!(!is_extension_supported("bin"));
+    }
+
+    #[test]
+    fn markdown_extension_wins_over_text() {
+        // regression: "md" was also listed in text.txt, and the text list was
+        // checked first, so .md notes were opened in the raw text editor
+        assert_eq!(extension_type("md"), Some(ExtensionType::Markdown));
+        assert_eq!(extension_type("markdown"), Some(ExtensionType::Markdown));
+        assert_eq!(extension_type("mdx"), Some(ExtensionType::Markdown));
+        assert_eq!(extension_type("txt"), Some(ExtensionType::Text));
+        assert_eq!(extension_type("rs"), Some(ExtensionType::Text));
+        assert_eq!(extension_type("bin"), None);
     }
 
     // cargo test --lib -- check_extension --nocapture --include-ignored

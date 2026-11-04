@@ -9,8 +9,41 @@ enum class ExtensionType {
     Markdown;
 }
 
-fun extensionType(extension: String): ExtensionType? =
-    extensionTypeFromNumber(extensionTypeLib(extension))
+/**
+ * The native code does a binary search in a lowercase list, and the indexer
+ * asks the same few extensions for every file of the repository: both caches
+ * avoid one JNI call per file.
+ */
+private val extensionTypeCache = HashMap<String, ExtensionType?>()
+private val extensionSupportedCache = HashMap<String, Boolean>()
+
+fun extensionType(extension: String): ExtensionType? {
+    val key = extension.lowercase()
+
+    synchronized(extensionTypeCache) {
+        if (extensionTypeCache.containsKey(key)) {
+            return extensionTypeCache[key]
+        }
+
+        val type = extensionTypeFromNumber(extensionTypeLib(key))
+        extensionTypeCache[key] = type
+        return type
+    }
+}
+
+fun isExtensionSupportedCached(extension: String): Boolean {
+    val key = extension.lowercase()
+
+    synchronized(extensionSupportedCache) {
+        if (extensionSupportedCache.containsKey(key)) {
+            return extensionSupportedCache[key] == true
+        }
+
+        val supported = isExtensionSupportedLib(key)
+        extensionSupportedCache[key] = supported
+        return supported
+    }
+}
 
 private fun extensionTypeFromNumber(num: Int): ExtensionType? =
     when (num) {

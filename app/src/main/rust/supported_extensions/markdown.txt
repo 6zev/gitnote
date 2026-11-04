@@ -1,1 +1,11 @@
+markdown
 md
+mdown
+mdtext
+mdtxt
+mdwn
+mdx
+mkd
+mkdn
+qmd
+rmd

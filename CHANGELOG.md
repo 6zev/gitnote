@@ -5,6 +5,22 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
+
+### Changed
+
+- saving a note no longer waits for git: the commit is debounced and the push happens in the background
+- incremental index: only the files that changed since the last index are read again
+- grid and drawer queries use indexed `parentPath` / `fileName` columns instead of `LIKE 'path%'` scans and sql functions
+- opening a repository and building the index no longer block the main thread
+- the file extension of a note is now matched case insensitively and markdown extensions are never classified as plain text
+
+### Fixed
+
+- markdown notes were displayed as raw text (no preview) when the read only mode was active
+
 ## [26.10.2]
 
 ### Added

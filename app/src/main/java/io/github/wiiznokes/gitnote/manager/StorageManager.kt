@@ -4,17 +4,37 @@ import android.util.Log
 import io.github.wiiznokes.gitnote.MyApp
 import io.github.wiiznokes.gitnote.R
 import io.github.wiiznokes.gitnote.data.AppPreferences
+import io.github.wiiznokes.gitnote.data.room.Indexer
 import io.github.wiiznokes.gitnote.data.room.Note
 import io.github.wiiznokes.gitnote.data.room.NoteFolder
 import io.github.wiiznokes.gitnote.data.room.RepoDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.Result.Companion.failure
 import kotlin.Result.Companion.success
 
 private const val TAG = "StorageManager"
+
+/**
+ * A burst of edits (typing then saving, renaming, creating a few notes...) is
+ * coalesced into a single commit. Nothing network related happens before this
+ * delay, so saving a note never waits for the remote.
+ */
+private const val COMMIT_DEBOUNCE_MS = 2_500L
+
+/**
+ * Marker stored in the `databaseCommit` preference when the repository has no
+ * commit yet (the pref uses an empty string as "not initialized").
+ */
+private const val NO_COMMIT = "no-commit"
 
 sealed interface SyncState {
 
@@ -58,331 +78,407 @@ class StorageManager {
 
     private val gitManager: GitManager = MyApp.appModule.gitManager
 
+    /**
+     * Guards the database <-> filesystem pair: every read/write of a note does
+     * both, and the indexer must never run in the middle of such a pair.
+     */
     private val locker = Mutex()
+
+    /**
+     * Guards the git operations that must not interleave (commit / push / pull).
+     */
+    private val gitLocker = Mutex()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var commitJob: Job? = null
+
+    @Volatile
+    private var pendingCommitMessage: String? = null
+
+    private var timestampsCache: Pair<String, HashMap<String, Long>>? = null
 
     private val _syncState: MutableStateFlow<SyncState> = MutableStateFlow(SyncState.Ok(true))
     val syncState: StateFlow<SyncState> = _syncState
 
 
-    suspend fun updateDatabaseAndRepo(): Result<Unit> = locker.withLock {
-        Log.d(TAG, "updateDatabaseAndRepo")
+    /* ------------------------------------------------------------------ */
+    /*  syncing (network)                                                  */
+    /* ------------------------------------------------------------------ */
 
-        val cred = prefs.cred()
-        val remoteUrl = prefs.remoteUrl.get()
-        val author = prefs.gitAuthor()
-        var isError = false
+    /**
+     * Commit the pending work, then sync with the remote, then update the index.
+     *
+     * This is the only place doing network operations that block the caller.
+     * It is called on app start (in background), on pull to refresh and after
+     * a repository setup.
+     */
+    suspend fun updateDatabaseAndRepo(): Result<Unit> {
+        flushPendingCommit()
 
-        gitManager.commitAll(
-            author,
-            "commit from gitnote to update the repo of the app"
-        ).onFailure { err ->
-            err.message?.let { Log.e(TAG, it) }
-            _syncState.emit(SyncState.Error(err.message))
-            return@withLock failure(err)
-        }
+        return locker.withLock {
+            Log.d(TAG, "updateDatabaseAndRepo")
 
-        if (remoteUrl.isNotEmpty()) {
-            _syncState.emit(SyncState.Pull)
-            gitManager.pull(cred, author).onFailure { err ->
-                isError = true
+            val cred = prefs.cred()
+            val remoteUrl = prefs.remoteUrl.get()
+            val author = prefs.gitAuthor()
+            var isError = false
+
+            // The pending commit message is lost when the process dies: make sure
+            // the worktree is clean before touching the remote, otherwise a note
+            // written in a previous session could block the pull.
+            gitManager.commitAll(author, "gitnote auto commit before sync").onFailure { err ->
                 err.message?.let { Log.e(TAG, it) }
                 _syncState.emit(SyncState.Error(err.message))
+                return@withLock failure(err)
             }
-        }
 
-        if (remoteUrl.isNotEmpty()) {
-            _syncState.emit(SyncState.Push)
-            // todo: maybe async this call
-            gitManager.push(cred).onFailure { err ->
-                isError = true
+            if (remoteUrl.isNotEmpty()) {
+                _syncState.emit(SyncState.Pull)
+                gitManager.pull(cred, author).onFailure { err ->
+                    isError = true
+                    err.message?.let { Log.e(TAG, it) }
+                    _syncState.emit(SyncState.Error(err.message))
+                }
+            }
+
+            indexLocked(force = false).onFailure { err ->
                 err.message?.let { Log.e(TAG, it) }
                 _syncState.emit(SyncState.Error(err.message))
+                return@withLock failure(err)
             }
+
+            if (remoteUrl.isNotEmpty()) {
+                _syncState.emit(SyncState.Push)
+                gitManager.push(cred).onFailure { err ->
+                    isError = true
+                    err.message?.let { Log.e(TAG, it) }
+                    _syncState.emit(SyncState.Error(err.message))
+                }
+            }
+
+            if (!isError)
+                _syncState.emit(SyncState.Ok(false))
+
+            success(Unit)
         }
-
-        if (!isError)
-            _syncState.emit(SyncState.Ok(false))
-
-        updateDatabaseWithoutLocker()
-
-        return success(Unit)
     }
 
     /**
-     * Update the database with the last files
-     * available of the fs, and update with the
+     * Update the database with the last files available on the fs, and with the
      * head commit of the repo.
      *
-     * /!\ Warning there can be pending file added to the database
-     * that are not committed to the repo.
-     * The caller must ensure that all files has been committed
-     * to keep the database in sync with the remote repo
-     */
-    private suspend fun updateDatabaseWithoutLocker(
-        force: Boolean = false,
-        progressCb: ((Progress) -> Unit)? = null
-    ): Result<Unit> {
-
-        val fsCommit = gitManager.lastCommit()
-        val databaseCommit = prefs.databaseCommit.get()
-
-        Log.d(TAG, "fsCommit: $fsCommit, databaseCommit: $databaseCommit")
-        if (!force && fsCommit == databaseCommit) {
-            Log.d(TAG, "last commit is already loaded in data base")
-            return success(Unit)
-        }
-
-        val repoPath = prefs.repoPath()
-        Log.d(TAG, "repoPath = $repoPath")
-
-        progressCb?.invoke(Progress.Timestamps)
-        val timestamps = gitManager.getTimestamps().getOrThrow()
-
-        dao.clearAndInit(repoPath, timestamps, progressCb)
-        prefs.databaseCommit.update(fsCommit)
-
-        return success(Unit)
-    }
-
-    /**
-     * See the documentation of [updateDatabaseWithoutLocker]
+     * /!\ Warning there can be pending files added to the database that are not
+     * committed to the repo yet. The caller must ensure that all files has been
+     * committed to keep the database in sync with the remote repo.
      */
     suspend fun updateDatabase(
         force: Boolean = false,
         progressCb: ((Progress) -> Unit)? = null
     ): Result<Unit> = locker.withLock {
-        updateDatabaseWithoutLocker(force, progressCb)
+        indexLocked(force, progressCb)
+    }
+
+    private suspend fun indexLocked(
+        force: Boolean,
+        progressCb: ((Progress) -> Unit)? = null
+    ): Result<Unit> {
+
+        val fsCommit = gitManager.lastCommit()
+        val fsCommitMarker = fsCommit.ifEmpty { NO_COMMIT }
+        val databaseCommit = prefs.databaseCommit.get()
+        val isIndexEmpty = databaseCommit.isEmpty()
+
+        if (!force && !isIndexEmpty && fsCommitMarker == databaseCommit) {
+            Log.d(TAG, "last commit is already loaded in database ($fsCommit)")
+            return success(Unit)
+        }
+
+        val repoPath = prefs.repoPath()
+        Log.d(TAG, "indexing $repoPath (force=$force, full=$isIndexEmpty)")
+
+        progressCb?.invoke(Progress.Timestamps)
+        val timestamps = getTimestamps(fsCommit)
+
+        if (force || isIndexEmpty) {
+            dao.clearAndInit(repoPath, timestamps, progressCb)
+        } else {
+            // only the files that changed are read again
+            Indexer.incremental(dao, repoPath, timestamps, progressCb)
+        }
+
+        prefs.databaseCommit.update(fsCommitMarker)
+
+        return success(Unit)
+    }
+
+    /**
+     * Reading the timestamps of every commit is a full revwalk, so it is cached
+     * per commit: the same commit always gives the same result.
+     */
+    private suspend fun getTimestamps(commit: String): HashMap<String, Long> {
+        timestampsCache?.let { (cachedCommit, cachedTimestamps) ->
+            if (cachedCommit == commit) {
+                return cachedTimestamps
+            }
+        }
+
+        val timestamps = gitManager.getTimestamps().getOrThrow()
+        timestampsCache = commit to timestamps
+        return timestamps
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  writing notes (no network)                                         */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Best effort
+     */
+    suspend fun updateNote(new: Note, previous: Note): Result<Unit> = update(
+        commitMessage = "gitnote modified ${previous.relativePath}"
+    ) {
+        dao.removeNote(previous)
+
+        val rootPath = prefs.repoPath()
+        val previousFile = previous.toFileFs(rootPath)
+
+        previousFile.delete().onFailure {
+            val message =
+                uiHelper.getString(R.string.error_delete_file, previousFile.path, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+
+        val newFile = new.toFileFs(rootPath)
+        newFile.create().onFailure {
+            val message = uiHelper.getString(R.string.error_create_file, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+
+        newFile.write(new.content).onFailure {
+            val message = uiHelper.getString(R.string.error_write_file, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+
+        dao.insertNote(new.withFsMetadata(rootPath))
+
+        success(Unit)
     }
 
     /**
      * Best effort
      */
-    suspend fun updateNote(new: Note, previous: Note): Result<Unit> = locker.withLock {
-        Log.d(TAG, "updateNote: previous = $previous")
-        Log.d(TAG, "updateNote: new = $new")
+    suspend fun createNote(note: Note): Result<Unit> = update(
+        commitMessage = "gitnote created ${note.relativePath}"
+    ) {
+        val rootPath = prefs.repoPath()
+        val file = note.toFileFs(rootPath)
 
-        update(
-            commitMessage = "gitnote modified ${previous.relativePath}"
-        ) {
-            dao.removeNote(previous)
-            dao.insertNote(new)
-
-            val rootPath = prefs.repoPath()
-            val previousFile = previous.toFileFs(rootPath)
-
-            previousFile.delete().onFailure {
-                val message =
-                    uiHelper.getString(R.string.error_delete_file, previousFile.path, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-
-            val newFile = new.toFileFs(rootPath)
-            newFile.create().onFailure {
-                val message = uiHelper.getString(R.string.error_create_file, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-
-            newFile.write(new.content).onFailure {
-                val message = uiHelper.getString(R.string.error_write_file, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-
-            success(Unit)
+        file.create().onFailure {
+            val message = uiHelper.getString(R.string.error_create_file, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+        file.write(note.content).onFailure {
+            val message = uiHelper.getString(R.string.error_write_file, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
         }
 
-    }
+        dao.insertNote(note.withFsMetadata(rootPath))
 
-    /**
-     * Best effort
-     */
-    suspend fun createNote(note: Note): Result<Unit> = locker.withLock {
-        Log.d(TAG, "createNote: $note")
-
-        update(
-            commitMessage = "gitnote created ${note.relativePath}"
-        ) {
-            dao.insertNote(note)
-
-            val file = note.toFileFs(prefs.repoPath())
-
-            file.create().onFailure {
-                val message = uiHelper.getString(R.string.error_create_file, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-            file.write(note.content).onFailure {
-                val message = uiHelper.getString(R.string.error_write_file, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-
-            success(Unit)
-        }
+        success(Unit)
     }
 
 
-    suspend fun deleteNote(note: Note): Result<Unit> = locker.withLock {
+    suspend fun deleteNote(note: Note): Result<Unit> = update(
+        commitMessage = "gitnote deleted ${note.relativePath}"
+    ) {
+        dao.removeNote(note)
 
-        Log.d(TAG, "deleteNote: $note")
-        update(
-            commitMessage = "gitnote deleted ${note.relativePath}"
-        ) {
+        val file = note.toFileFs(prefs.repoPath())
+        file.delete().onFailure {
+            val message = uiHelper.getString(R.string.error_delete_file, file.path, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+        success(Unit)
+    }
+
+    suspend fun deleteNotes(notes: List<Note>): Result<Unit> = update(
+        commitMessage = "gitnote deleted ${notes.size} notes"
+    ) {
+        // optimization because we only see the db state on screen
+        notes.forEach { note ->
             dao.removeNote(note)
+        }
 
-            val file = note.toFileFs(prefs.repoPath())
+        val repoPath = prefs.repoPath()
+        notes.forEach { note ->
+
+            Log.d(TAG, "deleting $note")
+            val file = note.toFileFs(repoPath)
+
             file.delete().onFailure {
-                val message = uiHelper.getString(R.string.error_delete_file, file.path, it.message)
+                val message =
+                    uiHelper.getString(R.string.error_delete_file, file.path, it.message)
                 Log.e(TAG, message)
                 uiHelper.makeToast(message)
             }
-            success(Unit)
+        }
+        success(Unit)
+    }
+
+    suspend fun createNoteFolder(noteFolder: NoteFolder): Result<Unit> = update(
+        commitMessage = "gitnote created folder ${noteFolder.relativePath}"
+    ) {
+        dao.insertNoteFolder(noteFolder)
+
+        val folder = noteFolder.toFolderFs(prefs.repoPath())
+        folder.create().onFailure {
+            val message = uiHelper.getString(R.string.error_create_folder, it.message)
+            Log.e(TAG, message)
+            uiHelper.makeToast(message)
+        }
+
+        success(Unit)
+    }
+
+    suspend fun deleteNoteFolder(noteFolder: NoteFolder): Result<Unit> = update(
+        commitMessage = "gitnote deleted folder ${noteFolder.relativePath}"
+    ) {
+        dao.deleteNoteFolder(noteFolder)
+
+        val folder = noteFolder.toFolderFs(prefs.repoPath())
+        folder.delete().onFailure {
+            val msg = uiHelper.getString(R.string.error_delete_folder, it.message)
+            Log.e(TAG, msg)
+            uiHelper.makeToast(msg)
+        }
+
+        success(Unit)
+    }
+
+    suspend fun closeRepo() {
+        flushPendingCommit()
+
+        locker.withLock {
+            prefs.closeRepo()
+            gitManager.closeRepo()
+            dao.clearDatabase()
         }
     }
 
-    suspend fun deleteNotes(notes: List<Note>): Result<Unit> = locker.withLock {
-        Log.d(TAG, "deleteNotes: ${notes.size}")
+    /* ------------------------------------------------------------------ */
+    /*  commit pipeline                                                    */
+    /* ------------------------------------------------------------------ */
 
-        update(
-            commitMessage = "gitnote deleted ${notes.size} notes"
-        ) {
-            // optimization because we only see the db state on screen
-            notes.forEach { note ->
-                dao.removeNote(note)
-            }
-
-            val repoPath = prefs.repoPath()
-            notes.forEach { note ->
-
-                Log.d(TAG, "deleting $note")
-                val file = note.toFileFs(repoPath)
-
-                file.delete().onFailure {
-                    val message =
-                        uiHelper.getString(R.string.error_delete_file, file.path, it.message)
-                    Log.e(TAG, message)
-                    uiHelper.makeToast(message)
-                }
-            }
-            success(Unit)
-        }
-    }
-
-    suspend fun createNoteFolder(noteFolder: NoteFolder): Result<Unit> = locker.withLock {
-        Log.d(TAG, "createNoteFolder: $noteFolder")
-
-        update(
-            commitMessage = "gitnote created folder ${noteFolder.relativePath}"
-        ) {
-            dao.insertNoteFolder(noteFolder)
-
-            val folder = noteFolder.toFolderFs(prefs.repoPath())
-            folder.create().onFailure {
-                val message = uiHelper.getString(R.string.error_create_folder, it.message)
-                Log.e(TAG, message)
-                uiHelper.makeToast(message)
-            }
-
-            success(Unit)
-        }
-    }
-
-    suspend fun deleteNoteFolder(noteFolder: NoteFolder): Result<Unit> = locker.withLock {
-        Log.d(TAG, "deleteNoteFolder: $noteFolder")
-
-        update(
-            commitMessage = "gitnote deleted folder ${noteFolder.relativePath}"
-        ) {
-            dao.deleteNoteFolder(noteFolder)
-
-            val folder = noteFolder.toFolderFs(prefs.repoPath())
-            folder.delete().onFailure {
-                val msg = uiHelper.getString(R.string.error_delete_folder, it.message)
-                Log.e(TAG, msg)
-                uiHelper.makeToast(msg)
-            }
-
-            success(Unit)
-        }
-    }
-
-    suspend fun closeRepo() = locker.withLock {
-        prefs.closeRepo()
-        gitManager.closeRepo()
-        dao.clearDatabase()
-    }
-
-
+    /**
+     * Every mutation runs [f] (database + fs, never the network) and schedules a
+     * commit. The commit is debounced so that a burst of edits produces a single
+     * git commit, and it does not block the caller.
+     */
     private suspend fun <T> update(
         commitMessage: String,
         f: suspend () -> Result<T>
-    ): Result<T> {
+    ): Result<T> = locker.withLock {
 
-        val cred = prefs.cred()
-        val remoteUrl = prefs.remoteUrl.get()
+        val payload = f()
+
+        payload.onFailure { err ->
+            err.message?.let { Log.e(TAG, it) }
+            _syncState.emit(SyncState.Error(err.message))
+        }
+
+        if (payload.isFailure) {
+            return@withLock payload
+        }
+
+        scheduleCommit(commitMessage)
+
+        payload
+    }
+
+    private fun scheduleCommit(message: String) {
+        pendingCommitMessage = message
+
+        commitJob?.cancel()
+        commitJob = scope.launch {
+            delay(COMMIT_DEBOUNCE_MS)
+            flushPendingCommit()
+        }
+    }
+
+    /**
+     * Commit the pending changes right now (if any), then push in background.
+     *
+     * Must be called before leaving the app, before a pull/push and when
+     * closing the repository.
+     */
+    suspend fun flushPendingCommit(): Result<Unit> = gitLocker.withLock {
+
+        val message = pendingCommitMessage ?: return@withLock success(Unit)
+        pendingCommitMessage = null
+
         val author = prefs.gitAuthor()
 
-        var isError = false
-
-        gitManager.commitAll(
-            author,
-            "commit from gitnote, before doing a change"
-        ).onFailure { err ->
+        gitManager.commitAll(author, message).onFailure { err ->
             err.message?.let { Log.e(TAG, it) }
             _syncState.emit(SyncState.Error(err.message))
-            return failure(err)
+            return@withLock failure(err)
         }
 
-        if (remoteUrl.isNotEmpty()) {
-            _syncState.emit(SyncState.Pull)
-            gitManager.pull(cred, author).onFailure { err ->
-                isError = true
-                err.message?.let { Log.e(TAG, it) }
-                _syncState.emit(SyncState.Error(err.message))
+        // the database already reflects the working tree of this brand new
+        // commit, so the commit marker can be moved forward without re-indexing
+        prefs.databaseCommit.update(gitManager.lastCommit().ifEmpty { NO_COMMIT })
+        timestampsCache = null
+
+        _syncState.emit(SyncState.Ok(false))
+
+        if (prefs.remoteUrl.get().isNotEmpty()) {
+            pushInBackground()
+        }
+
+        success(Unit)
+    }
+
+    private fun pushInBackground() {
+        scope.launch {
+            gitLocker.withLock {
+                _syncState.emit(SyncState.Push)
+                gitManager.push(prefs.cred())
+                    .onFailure { err ->
+                        err.message?.let { Log.e(TAG, it) }
+                        _syncState.emit(SyncState.Error(err.message))
+                    }
+                    .onSuccess {
+                        _syncState.emit(SyncState.Ok(false))
+                    }
             }
         }
-
-        updateDatabaseWithoutLocker().onFailure { err ->
-            err.message?.let { Log.e(TAG, it) }
-            _syncState.emit(SyncState.Error(err.message))
-            return failure(err)
-        }
-
-        val payload = f().fold(
-            onFailure = { err ->
-                err.message?.let { Log.e(TAG, it) }
-                return failure(err)
-            },
-            onSuccess = {
-                it
-            }
-        )
-
-        gitManager.commitAll(author, commitMessage).onFailure { err ->
-            err.message?.let { Log.e(TAG, it) }
-            _syncState.emit(SyncState.Error(err.message))
-            return failure(err)
-        }
-
-        prefs.databaseCommit.update(gitManager.lastCommit())
-
-        if (remoteUrl.isNotEmpty()) {
-            _syncState.emit(SyncState.Push)
-            gitManager.push(cred).onFailure { err ->
-                isError = true
-                err.message?.let { Log.e(TAG, it) }
-                _syncState.emit(SyncState.Error(err.message))
-            }
-        }
-
-        if (!isError)
-            _syncState.emit(SyncState.Ok(false))
-        return success(payload)
     }
 
     suspend fun consumeOkSyncState() {
         _syncState.emit(SyncState.Ok(true))
+    }
+
+    /**
+     * Stores the file system state next to the note, so the incremental indexer
+     * can later tell if the file was modified without reading it.
+     */
+    private fun Note.withFsMetadata(rootPath: String): Note {
+        return try {
+            val file = this.toFileFs(rootPath)
+            this.copy(
+                fsModifiedTimeMillis = file.lastModifiedTime().toMillis(),
+                sizeBytes = file.fileSize(),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "can't read fs metadata of $relativePath: ${e.message}")
+            this
+        }
     }
 }

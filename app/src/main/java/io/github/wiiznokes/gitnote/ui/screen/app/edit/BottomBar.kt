@@ -2,6 +2,7 @@ package io.github.wiiznokes.gitnote.ui.screen.app.edit
 
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +31,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.wiiznokes.gitnote.R
+import io.github.wiiznokes.gitnote.ui.component.SimpleButton
+import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import io.github.wiiznokes.gitnote.ui.viewmodel.edit.TextVM
 import io.github.wiiznokes.gitnote.utils.getParentPath
 
@@ -42,7 +45,8 @@ fun DefaultRow(
     vm: TextVM,
     modifier: Modifier = Modifier,
     isReadOnlyModeActive: Boolean,
-    leftContent: @Composable () -> Unit = {}
+    leftContent: @Composable () -> Unit = {},
+    onExtensionChange: (FileExtension) -> Unit = {},
 ) {
 
     Box(
@@ -99,6 +103,29 @@ fun DefaultRow(
                         getParentPath(vm.previousNote.relativePath)
                     )
                 )
+
+                Text(
+                    modifier = Modifier
+                        .padding(10.dp),
+                    text = stringResource(R.string.change_extension)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FileExtension.entries.forEach { extension ->
+                        SimpleButton(
+                            text = extension.text,
+                            onClick = {
+                                bottomSheetExpanded.value = false
+                                onExtensionChange(extension)
+                            },
+                        )
+                    }
+                }
             }
         }
 

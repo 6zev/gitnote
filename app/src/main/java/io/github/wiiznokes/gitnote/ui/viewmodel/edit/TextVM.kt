@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.zip.DataFormatException
 import kotlin.Result.Companion.failure
 import kotlin.Result.Companion.success
@@ -287,7 +288,7 @@ open class TextVM() : ViewModel() {
 
         when (editType) {
             EditType.Create -> create(
-                parentPath = previousNote.parentPath(),
+                parentPath = previousNote.parentFolderPath(),
                 name = name.value.text,
                 fileExtension = previousNote.fileExtension(),
                 content = content.value.text,
@@ -300,7 +301,7 @@ open class TextVM() : ViewModel() {
 
             EditType.Update -> update(
                 previousNote = previousNote,
-                parentPath = previousNote.parentPath(),
+                parentPath = previousNote.parentFolderPath(),
                 name = name.value.text,
                 fileExtension = previousNote.fileExtension(),
                 content = content.value.text,
@@ -308,6 +309,59 @@ open class TextVM() : ViewModel() {
                 previousNote = it
                 onSuccess()
             }
+        }
+    }
+
+    /**
+     * Renames the note with another extension (e.g. .md <-> .txt), keeping the
+     * name and the content. The file is renamed on disk, so the note keeps
+     * working with the desktop editors.
+     */
+    fun renameExtension(newExtension: FileExtension, onSuccess: () -> Unit) {
+
+        if (newExtension.text == previousNote.fileExtension().text) {
+            onSuccess()
+            return
+        }
+
+        val name = NameValidation.removeEndingWhiteSpace(name.value.text)
+
+        if (!NameValidation.check(name)) {
+            uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_name))
+            return
+        }
+
+        if (!NameValidation.check(newExtension.text)) {
+            uiHelper.makeToast(uiHelper.getString(R.string.error_invalid_extension))
+            return
+        }
+
+        val relativePath = "${previousNote.parentFolderPath()}/$name.${newExtension.text}"
+
+        val newNote = Note.new(
+            relativePath = relativePath,
+            content = content.value.text,
+            id = previousNote.id,
+        )
+
+        if (newNote.toFileFs(prefs.repoPathBlocking()).exist()) {
+            uiHelper.makeToast(uiHelper.getString(R.string.error_file_already_exist))
+            return
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            storageManager.updateNote(new = newNote, previous = previousNote)
+                .onSuccess {
+                    previousNote = newNote
+                    editType = EditType.Update
+                    uiHelper.makeToast(uiHelper.getString(R.string.success_note_update))
+                    withContext(Dispatchers.Main) {
+                        onSuccess()
+                    }
+                }
+                .onFailure {
+                    uiHelper.makeToast(it.message)
+                }
         }
     }
 

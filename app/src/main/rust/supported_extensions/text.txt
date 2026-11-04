@@ -224,12 +224,9 @@ m
 mailmap
 makefile
 manifest
-markdown
 master
 matchfile
 mavenrc
-md
-mdx
 meson.build
 mjs
 mk
@@ -346,7 +343,6 @@ resource
 resources
 rest
 resx
-rmd
 rnc
 rng
 robot
