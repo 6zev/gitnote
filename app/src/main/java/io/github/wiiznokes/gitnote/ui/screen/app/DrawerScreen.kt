@@ -224,6 +224,7 @@ fun DrawerScreen(
                         }
                     }
                 }
+            }
 
             if (tags.isNotEmpty()) {
                 item(key = "tags-header", contentType = "header") {
