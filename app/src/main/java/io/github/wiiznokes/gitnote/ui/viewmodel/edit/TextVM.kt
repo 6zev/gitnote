@@ -18,6 +18,7 @@ import io.github.wiiznokes.gitnote.helper.NoteSaver
 import io.github.wiiznokes.gitnote.helper.UiHelper
 import io.github.wiiznokes.gitnote.manager.StorageManager
 import io.github.wiiznokes.gitnote.manager.isExtensionSupportedCached
+import io.github.wiiznokes.gitnote.manager.replaceAllMatches
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
 import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
@@ -80,6 +81,16 @@ open class TextVM() : ViewModel() {
     val selection: State<TextRange> get() = _selection
 
     private var composition: TextRange? = null
+
+    /**
+     * Whether the text differs from the saved note. Tracked as a flag
+     * instead of comparing the full text on every back/save/lock check
+     * (O(note size), noticeable on a 2 MB note). Undoing back to the
+     * initial history entry clears it again: that entry holds the exact
+     * saved [String] instance, so identity is enough.
+     */
+    private var textDirty: Boolean = false
+    private var savedText: String = ""
 
     /**
      * The text the field itself last reported. After a transformation (the
@@ -171,8 +182,10 @@ open class TextVM() : ViewModel() {
             selection = TextRange(0)
         )
 
-        _content.value = textFieldValue.copy()
+        _content.value = textFieldValue
         lastFieldText = textFieldValue.text
+        savedText = previousNote.content
+        textDirty = textFieldValue.text != savedText
         history.add(HistoryItem(textFieldValue))
 
         Log.d(TAG, "init: ${previousNote.relativePath}, $editType")
@@ -197,8 +210,10 @@ open class TextVM() : ViewModel() {
             selection = TextRange(0)
         )
 
-        _content.value = textFieldValue.copy()
+        _content.value = textFieldValue
         lastFieldText = textFieldValue.text
+        savedText = previousNote.content
+        textDirty = textFieldValue.text != savedText
         history.add(HistoryItem(textFieldValue))
 
         Log.d(TAG, "init saved: ${previousNote.relativePath}, $editType")
@@ -245,8 +260,12 @@ open class TextVM() : ViewModel() {
      */
     protected fun handleSelectionOnlyChange(v: TextFieldValue): Boolean {
         val current = _content.value
-        val sameAsCurrent = v.text.length == current.text.length && v.text == current.text
-        val sameAsField = v.text.length == lastFieldText.length && v.text == lastFieldText
+        // identity first: the field usually reports the very String we
+        // gave it, and a full-text == per caret move is O(note size)
+        val sameAsCurrent = v.text === current.text ||
+            (v.text.length == current.text.length && v.text == current.text)
+        val sameAsField = v.text === lastFieldText ||
+            (v.text.length == lastFieldText.length && v.text == lastFieldText)
         if (!sameAsCurrent && !sameAsField) return false
 
         lastFieldText = v.text
@@ -265,7 +284,9 @@ open class TextVM() : ViewModel() {
         // undoing back to this point should land where the user left the
         // caret, not where the text was first loaded
         val index = historyManager.value.index
-        if (index in history.indices && history[index].v.text == current.text) {
+        if (index in history.indices &&
+            (history[index].v.text === current.text || history[index].v.text == current.text)
+        ) {
             history[index] = history[index].copy(v = currentValue())
         }
         return true
@@ -276,7 +297,10 @@ open class TextVM() : ViewModel() {
         lastFieldText = v.text
         _selection.value = v.selection
         composition = v.composition
-        _content.value = v.copy()
+        // TextFieldValue is immutable: no defensive copy needed, and on a
+        // large note every copy is another full-text snapshot for the GC
+        _content.value = v
+        textDirty = v.text !== savedText
 
         val historyManager = historyManager.value
 
@@ -326,7 +350,7 @@ open class TextVM() : ViewModel() {
             return IsSimilarResult.Yes
         }
 
-        history.add(HistoryItem(v.copy()))
+        history.add(HistoryItem(v))
 
         fun cleanHistory() {
 
@@ -396,6 +420,42 @@ open class TextVM() : ViewModel() {
         )
     }
 
+    /**
+     * Move the caret/selection programmatically (find jump, outline jump,
+     * fast-scroll drag). Written back into [content] like a field-reported
+     * selection, so the controlled field keeps it and brings it into view.
+     */
+    fun setSelection(range: TextRange) {
+        val current = _content.value
+        val clamped = TextRange(
+            start = range.start.coerceIn(0, current.text.length),
+            end = range.end.coerceIn(0, current.text.length),
+        )
+        _selection.value = clamped
+        composition = null
+        if (current.selection != clamped || current.composition != null) {
+            _content.value = current.copy(selection = clamped, composition = null)
+        }
+        val index = historyManager.value.index
+        if (index in history.indices &&
+            (history[index].v.text === current.text || history[index].v.text == current.text)
+        ) {
+            history[index] = history[index].copy(v = currentValue())
+        }
+    }
+
+    /** Replace every occurrence as a single undo step; returns the count. */
+    fun replaceAll(query: String, replacement: String, caseSensitive: Boolean): Int {
+        val current = _content.value
+        val (newText, count) = replaceAllMatches(
+            current.text, query, replacement, caseSensitive,
+        )
+        if (count == 0) return 0
+        val caret = _selection.value.start.coerceIn(0, newText.length)
+        applyTextChange(TextFieldValue(text = newText, selection = TextRange(caret)))
+        return count
+    }
+
     fun undo() {
         val historyManager = historyManager.value
         _historyManager.value = History(
@@ -418,7 +478,8 @@ open class TextVM() : ViewModel() {
         lastFieldText = v.text
         _selection.value = v.selection
         composition = v.composition
-        _content.value = v.copy()
+        _content.value = v
+        textDirty = v.text !== savedText
     }
 
     fun setReadOnlyMode(value: Boolean) {
@@ -460,6 +521,8 @@ open class TextVM() : ViewModel() {
             ).onSuccess {
                 editType = EditType.Update
                 previousNote = it
+                savedText = content.value.text
+                textDirty = false
                 onSuccess()
             }
 
@@ -471,6 +534,8 @@ open class TextVM() : ViewModel() {
                 content = content.value.text,
             ).onSuccess {
                 previousNote = it
+                savedText = content.value.text
+                textDirty = false
                 onSuccess()
             }
         }
@@ -587,9 +652,9 @@ open class TextVM() : ViewModel() {
     }
 
     fun isPreviousNoteTheSame(): Boolean =
-        previousNote.nameWithoutExtension() == NameValidation.removeEndingWhiteSpace(name.value.text)
+        !textDirty
+                && previousNote.nameWithoutExtension() == NameValidation.removeEndingWhiteSpace(name.value.text)
                 && previousNote.fileExtension().text == _extension.value.text
-                && previousNote.content == content.value.text
 
     override fun onCleared() {
         NoteSaver.save(

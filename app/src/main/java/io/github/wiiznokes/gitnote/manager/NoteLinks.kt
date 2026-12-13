@@ -46,8 +46,10 @@ private val WIKILINK_REGEX =
     Regex("""(!?)\[\[([^\[\]|]+)(?:\|([^\[\]]+))?]]""")
 
 /** All wikilinks in [content], outside code spans/blocks and frontmatter. */
-fun parseWikiLinks(content: String): List<WikiLink> {
-    val masked = maskMarkdownNoise(content)
+fun parseWikiLinks(content: String): List<WikiLink> =
+    parseWikiLinksMasked(maskMarkdownNoise(content))
+
+internal fun parseWikiLinksMasked(masked: String): List<WikiLink> {
     return WIKILINK_REGEX.findAll(masked).mapNotNull { match ->
         val rawTarget = match.groupValues[2]
         if (rawTarget.isBlank()) return@mapNotNull null
@@ -268,8 +270,10 @@ fun frontmatterTags(content: String): Set<String> {
 }
 
 /** Inline `#tag` occurrences with their offsets in the original text. */
-fun findInlineTags(content: String): List<Pair<IntRange, String>> {
-    val masked = maskMarkdownNoise(content)
+fun findInlineTags(content: String): List<Pair<IntRange, String>> =
+    findInlineTagsMasked(maskMarkdownNoise(content))
+
+internal fun findInlineTagsMasked(masked: String): List<Pair<IntRange, String>> {
     return TAG_REGEX.findAll(masked).map { match ->
         match.range to normalizeTag(match.groupValues[1])
     }.toList()
@@ -302,8 +306,12 @@ private val MARKDOWN_LINK_REGEX =
     Regex("""(!?)\[([^\]]*)]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\)""")
 
 /** Markdown links/images outside code, in document order. */
-fun parseMarkdownReferences(content: String): List<MarkdownReference> {
-    val masked = maskMarkdownNoise(content, maskLinkDestinations = false)
+fun parseMarkdownReferences(content: String): List<MarkdownReference> =
+    parseMarkdownReferencesMasked(
+        maskMarkdownNoise(content, maskLinkDestinations = false)
+    )
+
+internal fun parseMarkdownReferencesMasked(masked: String): List<MarkdownReference> {
     return MARKDOWN_LINK_REGEX.findAll(masked).map { match ->
         MarkdownReference(
             alt = match.groupValues[2],
@@ -460,18 +468,73 @@ internal fun maskMarkdownNoise(
         mask(match.range.first, match.range.last + 1)
     }
 
-    if (maskLinkDestinations) {
-        val afterUrls = String(chars)
-        // [text](destination) and ![alt](destination): keep the text, mask
-        // the destination so a #fragment or [[..]] inside it is not scanned.
-        // Wikilinks are not matched here (no parentheses follow ]).
-        for (match in MARKDOWN_LINK_REGEX.findAll(afterUrls)) {
-            val destinationStart = afterUrls.indexOf('(', match.range.first)
-            if (destinationStart >= 0) {
-                mask(destinationStart, match.range.last + 1)
+    val masked = String(chars)
+    return if (maskLinkDestinations) maskLinkDestinations(masked) else masked
+}
+
+/** Mask `[text](destination)` destinations, keeping the link text. */
+internal fun maskLinkDestinations(masked: String): String {
+    val chars = masked.toCharArray()
+    // Wikilinks are not matched here (no parentheses follow ]).
+    for (match in MARKDOWN_LINK_REGEX.findAll(masked)) {
+        val destinationStart = masked.indexOf('(', match.range.first)
+        if (destinationStart >= 0) {
+            for (i in destinationStart..match.range.last) {
+                if (chars[i] != '\n') chars[i] = ' '
             }
         }
     }
-
     return String(chars)
+}
+
+/** Everything the derived index needs from one markdown note. */
+data class DerivedNoteIndex(
+    val tags: Set<String>,
+    val wikiLinks: List<WikiLink>,
+    val references: List<MarkdownReference>,
+    val firstImagePath: String?,
+)
+
+/**
+ * Parse tags + wikilinks + markdown references + first image in one pass.
+ * Indexing used to call the individual parsers, each masking (copying)
+ * the whole note again: ~6 full copies and regex scans per note, on
+ * every save and every re-index. Here the note is masked once, the
+ * destination-masked variant is derived from that single mask, and each
+ * regex runs once.
+ */
+fun parseDerivedNoteIndex(notePath: String, content: String): DerivedNoteIndex {
+    val maskedRefs = maskMarkdownNoise(content, maskLinkDestinations = false)
+    val masked = maskLinkDestinations(maskedRefs)
+    val wikiLinks = parseWikiLinksMasked(masked)
+    val references = parseMarkdownReferencesMasked(maskedRefs)
+    val tags = frontmatterTags(content).toMutableSet()
+    findInlineTagsMasked(masked).forEach { (_, tag) -> tags.add(tag) }
+
+    var firstImage: Pair<Int, String>? = null
+    for (reference in references) {
+        if (!reference.isImage) continue
+        val resolved = resolveRelativeDestination(notePath, reference.destination)
+            ?: continue
+        if (isImageFileName(resolved) &&
+            (firstImage == null || reference.start < firstImage.first)
+        ) {
+            firstImage = reference.start to resolved
+        }
+    }
+    for (link in wikiLinks) {
+        if (!link.embed || !isImageFileName(link.target)) continue
+        val resolved = resolveRelativeDestination(notePath, link.target)
+            ?: link.target.trim('/')
+        if (firstImage == null || link.start < firstImage.first) {
+            firstImage = link.start to resolved
+        }
+    }
+
+    return DerivedNoteIndex(
+        tags = tags,
+        wikiLinks = wikiLinks,
+        references = references,
+        firstImagePath = firstImage?.second,
+    )
 }

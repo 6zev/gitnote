@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,15 +25,21 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.TextFormat
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,13 +58,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.wiiznokes.gitnote.MyApp
@@ -67,9 +80,13 @@ import io.github.wiiznokes.gitnote.manager.LARGE_ATTACHMENT_BYTES
 import io.github.wiiznokes.gitnote.manager.MergeConflictPendingException
 import io.github.wiiznokes.gitnote.manager.WikiResolution
 import io.github.wiiznokes.gitnote.manager.attachmentMarkdown
-import io.github.wiiznokes.gitnote.manager.noteNameKey
 import io.github.wiiznokes.gitnote.manager.wikiQueryAtCursor
 import io.github.wiiznokes.gitnote.manager.extensionType
+import io.github.wiiznokes.gitnote.manager.findMatches
+import io.github.wiiznokes.gitnote.manager.fractionOffset
+import io.github.wiiznokes.gitnote.manager.offsetFraction
+import io.github.wiiznokes.gitnote.manager.parseOutline
+import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
@@ -82,6 +99,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 
 private const val TAG = "EditScreen"
@@ -158,6 +176,36 @@ fun EditScreen(
     ) {
         value = withContext(Dispatchers.IO) {
             storageManager.backlinks(vm.previousNote.relativePath)
+        }
+    }
+
+    // hoisted so the fast-scroll thumb and find/outline jumps can drive
+    // the locked markdown preview; kept across lock/unlock per note
+    val previewScrollState = rememberSaveable(
+        vm.previousNote.relativePath,
+        saver = ScrollState.Saver,
+    ) { ScrollState(0) }
+
+    var showFind by rememberSaveable { mutableStateOf(false) }
+    var showOutline by rememberSaveable { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    /** Jump to a char offset: caret in the editor, fraction in preview. */
+    fun jumpToOffset(offset: Int, length: Int = 0) {
+        if (isReadOnlyModeActive && vm is MarkDownVM) {
+            val textLength = vm.content.value.text.length
+            val fraction = offsetFraction(offset, textLength)
+            scope.launch {
+                val max = previewScrollState.maxValue
+                if (max > 0 && max != Int.MAX_VALUE) {
+                    previewScrollState.scrollTo((max * fraction).roundToInt())
+                }
+            }
+            // keep the caret in sync so unlocking lands at the same place
+            vm.setSelection(TextRange(offset, offset + length))
+        } else {
+            vm.setSelection(TextRange(offset, offset + length))
+            textFocusRequester.requestFocus()
         }
     }
 
@@ -505,6 +553,7 @@ fun EditScreen(
                                 if (!vm.isPreviousNoteTheSame()) vm.save()
                                 onOpenTag(tag)
                             },
+                            previewScrollState = previewScrollState,
                         )
                     }
 
@@ -518,6 +567,37 @@ fun EditScreen(
                         )
                     }
                 }
+
+                // draggable fast-scroll thumb on the right edge of the file
+                if (isReadOnlyModeActive && vm is MarkDownVM) {
+                    PreviewFastScroll(
+                        scrollState = previewScrollState,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                } else {
+                    EditorFastScroll(
+                        vm = vm,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        onDragStart = {
+                            textFocusRequester.requestFocus()
+                            keyboardController?.hide()
+                        },
+                    )
+                }
+            }
+
+            if (showFind) {
+                FindReplaceBar(
+                    vm = vm,
+                    isReadOnlyModeActive = isReadOnlyModeActive,
+                    onJump = ::jumpToOffset,
+                    onClose = { showFind = false },
+                    onReplaced = { count ->
+                        uiHelper.makeToast(
+                            uiHelper.getString(R.string.replaced_count, count)
+                        )
+                    },
+                )
             }
 
             if (vm is MarkDownVM && !isReadOnlyModeActive) {
@@ -538,6 +618,8 @@ fun EditScreen(
                             onOpenHistory = onOpenHistory,
                             onAttachClick = ::onAttachClick,
                             onPasteImageClick = ::onPasteImageClick,
+                            onFindClick = { showFind = true },
+                            onOutlineClick = { showOutline = true },
                             leftContent = {
                                 SmallButton(
                                     onClick = {
@@ -558,12 +640,23 @@ fun EditScreen(
                         vm = vm,
                         isReadOnlyModeActive = isReadOnlyModeActive,
                         onOpenHistory = onOpenHistory,
+                        onFindClick = { showFind = true },
+                        onOutlineClick = { showOutline = true },
                     )
                 }
             }
         }
+    }
 
-
+    if (showOutline) {
+        OutlineSheet(
+            vm = vm,
+            onJump = { offset ->
+                showOutline = false
+                jumpToOffset(offset)
+            },
+            onDismiss = { showOutline = false },
+        )
     }
 }
 
@@ -643,14 +736,14 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
             val dao = MyApp.appModule.repoDatabase.repoDatabaseDao
             val rows = dao.searchNotesByName(query.lowercase(), limit = 8)
             // insert the bare name when it is unique, the full path when
-            // several notes share the name
+            // several notes share the name (nameCount comes with the row:
+            // one query, not one extra query per suggestion)
             rows.map { row ->
                 val name = row.fileName.substringBeforeLast(
                     '.',
                     missingDelimiterValue = row.fileName,
                 )
-                val sameName = dao.notePathsByNameLower(noteNameKey(name))
-                val insert = if (sameName.size <= 1) {
+                val insert = if (row.nameCount <= 1) {
                     name
                 } else {
                     row.relativePath.substringBeforeLast(
@@ -689,5 +782,246 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
             )
         }
         Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * Fast-scroll thumb for the editor field. The controlled TextField does
+ * not expose its scroll state, so the thumb position is the caret
+ * fraction and dragging moves the caret, which is what brings that part
+ * of the file into view. Only shown for long files.
+ */
+@Composable
+private fun EditorFastScroll(
+    vm: TextVM,
+    modifier: Modifier = Modifier,
+    onDragStart: () -> Unit,
+) {
+    val length = vm.content.value.text.length
+    if (length < 3000) return
+    val fraction = offsetFraction(vm.selection.value.start, length)
+    FastScrollThumb(
+        fraction = fraction,
+        label = "${(fraction * 100).roundToInt()}%",
+        onDragFraction = { f ->
+            vm.setSelection(TextRange(fractionOffset(f, length)))
+        },
+        modifier = modifier,
+        onDragStart = onDragStart,
+    )
+}
+
+/** Fast-scroll thumb for the locked markdown preview (real scroll). */
+@Composable
+private fun PreviewFastScroll(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier,
+) {
+    val max = scrollState.maxValue
+    if (max <= 0 || max == Int.MAX_VALUE) return
+    val scope = rememberCoroutineScope()
+    val fraction = scrollState.value.toFloat() / max
+    FastScrollThumb(
+        fraction = fraction,
+        label = "${(fraction * 100).roundToInt()}%",
+        onDragFraction = { f ->
+            scope.launch { scrollState.scrollTo((max * f).roundToInt()) }
+        },
+        modifier = modifier,
+    )
+}
+
+/**
+ * Find & replace bar above the bottom bar. Matches are computed in this
+ * leaf (debounced, off the main thread for the scan) so typing in the
+ * note does not recompose the whole editor screen. Jumping selects the
+ * match, which the field brings into view; in the locked preview the
+ * jump is a fraction scroll (see EditScreen.jumpToOffset).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FindReplaceBar(
+    vm: TextVM,
+    isReadOnlyModeActive: Boolean,
+    onJump: (offset: Int, length: Int) -> Unit,
+    onClose: () -> Unit,
+    onReplaced: (Int) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var replacement by rememberSaveable { mutableStateOf("") }
+    var caseSensitive by rememberSaveable { mutableStateOf(false) }
+
+    val text = vm.content.value.text
+    val debouncedQuery by produceState("", query) {
+        delay(200)
+        value = query
+    }
+    val matches by produceState<List<IntRange>>(
+        initialValue = emptyList(),
+        text,
+        debouncedQuery,
+        caseSensitive,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            findMatches(text, debouncedQuery, caseSensitive)
+        }
+    }
+
+    val selection = vm.selection.value
+    val currentIndex = matches.indexOfFirst {
+        it.first == selection.min && it.last + 1 == selection.max
+    }
+
+    fun jumpNext() {
+        if (matches.isEmpty()) return
+        val next = matches.firstOrNull { it.first > selection.min } ?: matches.first()
+        onJump(next.first, next.last + 1 - next.first)
+    }
+
+    fun jumpPrevious() {
+        if (matches.isEmpty()) return
+        val previous = matches.lastOrNull { it.first < selection.min } ?: matches.last()
+        onJump(previous.first, previous.last + 1 - previous.first)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.find_hint)) },
+            )
+            Text(
+                text = when {
+                    debouncedQuery.isEmpty() -> ""
+                    matches.isEmpty() -> stringResource(R.string.find_no_matches)
+                    else -> stringResource(
+                        R.string.find_match_count,
+                        if (currentIndex >= 0) currentIndex + 1 else 0,
+                        matches.size,
+                    )
+                },
+                style = MaterialTheme.typography.labelMedium,
+            )
+            FilterChip(
+                selected = caseSensitive,
+                onClick = { caseSensitive = !caseSensitive },
+                label = { Text(stringResource(R.string.match_case)) },
+            )
+            IconButton(onClick = ::jumpPrevious, enabled = matches.isNotEmpty()) {
+                SimpleIcon(imageVector = Icons.Default.KeyboardArrowUp)
+            }
+            IconButton(onClick = ::jumpNext, enabled = matches.isNotEmpty()) {
+                SimpleIcon(imageVector = Icons.Default.KeyboardArrowDown)
+            }
+            IconButton(onClick = onClose) {
+                SimpleIcon(imageVector = Icons.Default.Close)
+            }
+        }
+        if (!isReadOnlyModeActive) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextField(
+                    value = replacement,
+                    onValueChange = { replacement = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.replace_hint)) },
+                )
+                TextButton(
+                    enabled = currentIndex >= 0,
+                    onClick = {
+                        val match = matches[currentIndex]
+                        vm.replaceRange(match.first, match.last + 1, replacement)
+                        // land on the following match (shifted by the edit)
+                        val delta = replacement.length - (match.last + 1 - match.first)
+                        val next = matches.getOrNull(currentIndex + 1)
+                        if (next != null) {
+                            onJump(next.first + delta, next.last + 1 - next.first)
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.replace_one))
+                }
+                TextButton(
+                    enabled = matches.isNotEmpty(),
+                    onClick = {
+                        val count = vm.replaceAll(query, replacement, caseSensitive)
+                        if (count > 0) onReplaced(count)
+                    },
+                ) {
+                    Text(stringResource(R.string.replace_all))
+                }
+            }
+        }
+    }
+}
+
+/** Heading/declaration outline; tap an entry to jump to it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OutlineSheet(
+    vm: TextVM,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val text = vm.content.value.text
+    val extension = vm.previousNote.fileExtension().text
+    val entries by produceState<List<io.github.wiiznokes.gitnote.manager.OutlineEntry>>(
+        initialValue = emptyList(),
+        text,
+        extension,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            parseOutline(text, extension)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            text = stringResource(R.string.outline),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        if (entries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.outline_empty),
+                modifier = Modifier.padding(16.dp),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 16.dp)
+            ) {
+                entries.forEach { entry ->
+                    TextButton(
+                        onClick = { onJump(entry.offset) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = entry.title,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = ((entry.level - 1) * 16).dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

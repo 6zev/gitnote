@@ -14,13 +14,11 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import io.github.wiiznokes.gitnote.data.platform.NodeFs
 import io.github.wiiznokes.gitnote.manager.Progress
-import io.github.wiiznokes.gitnote.manager.firstImagePath
 import io.github.wiiznokes.gitnote.manager.isExtensionSupportedCached
 import io.github.wiiznokes.gitnote.manager.noteNameKey
 import io.github.wiiznokes.gitnote.manager.notePathKey
-import io.github.wiiznokes.gitnote.manager.parseMarkdownReferences
-import io.github.wiiznokes.gitnote.manager.parseTags
-import io.github.wiiznokes.gitnote.manager.parseWikiLinks
+import io.github.wiiznokes.gitnote.manager.DerivedNoteIndex
+import io.github.wiiznokes.gitnote.manager.parseDerivedNoteIndex
 import io.github.wiiznokes.gitnote.manager.resolveRelativeDestination
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import io.github.wiiznokes.gitnote.ui.model.SortOrder
@@ -179,6 +177,9 @@ interface RepoDatabaseDao {
     )
     suspend fun isNoteExist(relativePath: String): Boolean
 
+    @Query("SELECT relativePath FROM Notes WHERE relativePath IN (:relativePaths)")
+    suspend fun existingNotePaths(relativePaths: List<String>): List<String>
+
     @RawQuery(observedEntities = [Note::class])
     fun gridNotesRaw(query: SupportSQLiteQuery): PagingSource<Int, GridNote>
 
@@ -186,27 +187,23 @@ interface RepoDatabaseDao {
         currentNoteFolderRelativePath: String,
         sortOrder: SortOrder,
         previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
+        pinnedPaths: List<String> = emptyList(),
     ): PagingSource<Int, GridNote> {
-        val (columns, args) = gridNoteColumns(previewLimit)
+        val columns = gridNoteColumns(previewLimit)
+        val (pinnedOrder, pinnedArgs) = pinnedOrderClause(pinnedPaths)
+        // At the root every note matches: skip the descendant-folder CTE
+        // entirely instead of materializing the whole folder tree per page.
+        val (cte, where, folderArgs) = descendantFolderClause(currentNoteFolderRelativePath)
         val sql = """
-            WITH RECURSIVE descendant_folders(folderPath) AS (
-                SELECT ?
-                UNION ALL
-                SELECT f.relativePath
-                FROM NoteFolders AS f
-                JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
-            )
+            $cte
             SELECT $columns
             FROM Notes
-            WHERE Notes.parentPath IN (SELECT folderPath FROM descendant_folders)
-            ORDER BY ${gridSortColumn(sortOrder)}
+            $where
+            ORDER BY $pinnedOrder${gridSortColumn(sortOrder)}
         """.trimIndent()
-
-        val query = SimpleSQLiteQuery(
-            sql,
-            (listOf<Any>(currentNoteFolderRelativePath) + args).toTypedArray(),
+        return gridNotesRaw(
+            SimpleSQLiteQuery(sql, (folderArgs + pinnedArgs).toTypedArray())
         )
-        return this.gridNotesRaw(query)
     }
 
     fun gridNotesWithQuery(
@@ -214,6 +211,7 @@ interface RepoDatabaseDao {
         sortOrder: SortOrder,
         query: String,
         previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
+        pinnedPaths: List<String> = emptyList(),
     ): PagingSource<Int, GridNote> {
 
         fun ftsEscape(query: String): String {
@@ -230,30 +228,27 @@ interface RepoDatabaseDao {
             }
         }
 
-        val (columns, args) = gridNoteColumns(previewLimit)
+        val columns = gridNoteColumns(previewLimit)
+        val (pinnedOrder, pinnedArgs) = pinnedOrderClause(pinnedPaths)
+        val (cte, where, folderArgs) = descendantFolderClause(currentNoteFolderRelativePath)
+        val folderCondition = if (where.isEmpty()) "" else "Notes.parentPath IN (SELECT folderPath FROM descendant_folders) AND"
         val sql = """
-            WITH RECURSIVE descendant_folders(folderPath) AS (
-                SELECT ?
-                UNION ALL
-                SELECT f.relativePath
-                FROM NoteFolders AS f
-                JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
-            )
+            $cte
             SELECT $columns, rank(matchinfo(NotesFts, 'pcx')) AS score
             FROM Notes
             JOIN NotesFts ON NotesFts.rowid = Notes.rowid
             WHERE
-                Notes.parentPath IN (SELECT folderPath FROM descendant_folders)
-                AND
+                $folderCondition
                 NotesFts MATCH ?
-            ORDER BY score DESC, ${gridSortColumn(sortOrder)}
+            ORDER BY score DESC, $pinnedOrder${gridSortColumn(sortOrder)}
         """.trimIndent()
 
-        val query = SimpleSQLiteQuery(
-            sql,
-            (listOf<Any>(currentNoteFolderRelativePath) + args + ftsEscape(query)).toTypedArray(),
+        return gridNotesRaw(
+            SimpleSQLiteQuery(
+                sql,
+                (folderArgs + ftsEscape(query) + pinnedArgs).toTypedArray(),
+            )
         )
-        return this.gridNotesRaw(query)
     }
 
 
@@ -261,46 +256,54 @@ interface RepoDatabaseDao {
      * Notes carrying [tag] (or a nested tag below it, `tag/child`), across
      * the whole repository: tags are global, unlike the folder browser.
      * A non-empty [query] additionally filters through the FTS index.
+     *
+     * Driven from the NoteTags covering index (tag, notePath) with an
+     * indexable range for nested tags instead of a correlated EXISTS with
+     * a LIKE per candidate note.
      */
     fun gridNotesByTag(
         tag: String,
         sortOrder: SortOrder,
         query: String,
         previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
+        pinnedPaths: List<String> = emptyList(),
     ): PagingSource<Int, GridNote> {
-        val tagCondition = """
-            EXISTS (
-                SELECT 1 FROM NoteTags
-                WHERE NoteTags.notePath = Notes.relativePath
-                  AND (NoteTags.tag = ? OR NoteTags.tag LIKE ? || '/%')
-            )
+        val tagJoin = """
+            JOIN (
+                SELECT DISTINCT notePath FROM NoteTags
+                WHERE tag = ?
+                   OR (tag >= ? || '/' AND tag < ? || '0')
+            ) AS tagged ON tagged.notePath = Notes.relativePath
         """.trimIndent()
 
-        val (columns, args) = gridNoteColumns(previewLimit)
+        val columns = gridNoteColumns(previewLimit)
+        val (pinnedOrder, pinnedArgs) = pinnedOrderClause(pinnedPaths)
         return if (query.isEmpty()) {
             val sql = """
                 SELECT $columns
                 FROM Notes
-                WHERE $tagCondition
-                ORDER BY ${gridSortColumn(sortOrder)}
+                $tagJoin
+                ORDER BY $pinnedOrder${gridSortColumn(sortOrder)}
             """.trimIndent()
             gridNotesRaw(
-                SimpleSQLiteQuery(sql, (args + tag + tag).toTypedArray())
+                SimpleSQLiteQuery(sql, (listOf<Any>(tag, tag, tag) + pinnedArgs).toTypedArray())
             )
         } else {
             val sql = """
                 SELECT $columns, rank(matchinfo(NotesFts, 'pcx')) AS score
                 FROM Notes
+                $tagJoin
                 JOIN NotesFts ON NotesFts.rowid = Notes.rowid
-                WHERE $tagCondition
-                  AND NotesFts MATCH ?
-                ORDER BY score DESC, ${gridSortColumn(sortOrder)}
+                WHERE NotesFts MATCH ?
+                ORDER BY score DESC, $pinnedOrder${gridSortColumn(sortOrder)}
             """.trimIndent()
             gridNotesRaw(
                 SimpleSQLiteQuery(
                     sql,
-                    (args + tag + tag + "\"${query.replace("\"", "\"\"")}\" *")
-                        .toTypedArray(),
+                    (listOf<Any>(
+                        tag, tag, tag,
+                        "\"${query.replace("\"", "\"\"")}\" *",
+                    ) + pinnedArgs).toTypedArray(),
                 )
             )
         }
@@ -329,14 +332,19 @@ interface RepoDatabaseDao {
     data class NoteNameSuggestion(
         val relativePath: String,
         val fileName: String,
+        /** How many notes share this name key (path needed to disambiguate). */
+        val nameCount: Int,
     )
 
     /** Wikilink autocomplete: name/path contains [query], best names first. */
     @Query(
         """
-        SELECT relativePath, fileName FROM Notes
+        SELECT relativePath, fileName,
+               (SELECT COUNT(*) FROM Notes AS dup
+                WHERE dup.nameLower = Notes.nameLower) AS nameCount
+        FROM Notes
         WHERE nameLower LIKE '%' || :query || '%'
-           OR lower(relativePath) LIKE '%' || :query || '%'
+           OR pathLower LIKE '%' || :query || '%'
         ORDER BY
             CASE WHEN nameLower LIKE :query || '%' THEN 0 ELSE 1 END,
             length(relativePath) ASC,
@@ -377,20 +385,21 @@ interface RepoDatabaseDao {
             WITH RECURSIVE tree(folderPath, rootPath) AS (
                 SELECT f.relativePath, f.relativePath
                 FROM NoteFolders AS f
-                WHERE parentPath(f.relativePath) = ?
+                WHERE f.parentPath = ?
                 UNION ALL
                 SELECT f.relativePath, t.rootPath
                 FROM NoteFolders AS f
-                JOIN tree AS t ON parentPath(f.relativePath) = t.folderPath
+                JOIN tree AS t ON f.parentPath = t.folderPath
             )
             SELECT t.rootPath AS relativePath,
                    f.id AS id,
-                   COUNT(n.relativePath) as noteCount,
-                   fullName(t.rootPath) as folderName
+                   f.parentPath AS parentPath,
+                   f.folderName AS folderName,
+                   COUNT(n.relativePath) as noteCount
             FROM tree AS t
             JOIN NoteFolders AS f ON f.relativePath = t.rootPath
             LEFT JOIN Notes AS n ON n.parentPath = t.folderPath
-            GROUP BY t.rootPath, f.id, folderName
+            GROUP BY t.rootPath, f.id, f.parentPath, f.folderName
             ORDER BY $sortColumn $order
         """.trimIndent()
 
@@ -398,7 +407,7 @@ interface RepoDatabaseDao {
         return this.gridDrawerFoldersRaw(query)
     }
 
-    @RawQuery(observedEntities = [Note::class, NoteFolder::class])
+    @RawQuery(observedEntities = [NoteFolder::class])
     fun noteFoldersRaw(query: SupportSQLiteQuery): Flow<List<NoteFolder>>
 
     // todo: use pages
@@ -407,9 +416,9 @@ interface RepoDatabaseDao {
     ): Flow<List<NoteFolder>> {
 
         val sql = """
-            SELECT relativePath, id, fullName(relativePath) as folderName
+            SELECT relativePath, id, parentPath, folderName
             FROM NoteFolders
-            WHERE parentPath(relativePath) = ?
+            WHERE parentPath = ?
             ORDER BY folderName ASC
         """.trimIndent()
 
@@ -432,7 +441,7 @@ interface RepoDatabaseDao {
             SELECT f.relativePath, f.id, COUNT(n.relativePath) as noteCount
             FROM NoteFolders AS f
             LEFT JOIN Notes AS n ON n.relativePath LIKE f.relativePath || '%'
-            WHERE parentPath(f.relativePath) = ?
+            WHERE f.parentPath = ?
             GROUP BY f.relativePath
             ORDER BY MAX(n.lastModifiedTimeMillis) DESC
         """.trimIndent()
@@ -460,6 +469,7 @@ interface RepoDatabaseDao {
         internalDeleteTagsIn(prefix)
         internalDeleteLinksIn(prefix)
         internalDeleteNotesIn(prefix)
+        internalDeleteSubFoldersIn(prefix)
         internalDeleteNoteFolder(noteFolder)
     }
 
@@ -467,14 +477,18 @@ interface RepoDatabaseDao {
      * Private
      * Note: always add a '/' at the end of relativePath param
      */
-    @Query("DELETE FROM Notes WHERE relativePath LIKE :relativePath || '%'")
+    // substr equality, not LIKE: '%'/'_' in a folder name are wildcards
+    @Query("DELETE FROM Notes WHERE substr(relativePath, 1, length(:relativePath)) = :relativePath")
     suspend fun internalDeleteNotesIn(relativePath: String)
 
-    @Query("DELETE FROM NoteTags WHERE notePath LIKE :relativePath || '%'")
+    @Query("DELETE FROM NoteTags WHERE substr(notePath, 1, length(:relativePath)) = :relativePath")
     suspend fun internalDeleteTagsIn(relativePath: String)
 
-    @Query("DELETE FROM NoteLinks WHERE sourcePath LIKE :relativePath || '%'")
+    @Query("DELETE FROM NoteLinks WHERE substr(sourcePath, 1, length(:relativePath)) = :relativePath")
     suspend fun internalDeleteLinksIn(relativePath: String)
+
+    @Query("DELETE FROM NoteFolders WHERE substr(relativePath, 1, length(:relativePath)) = :relativePath")
+    suspend fun internalDeleteSubFoldersIn(relativePath: String)
 
     /**
      * Private
@@ -518,7 +532,17 @@ interface RepoDatabaseDao {
     @Transaction
     suspend fun upsertNotesIndexed(notes: List<Note>) {
         if (notes.isEmpty()) return
-        val prepared = notes.map { it.withDerivedIndex() }
+        // one parse per markdown note for tags + links + first image
+        val derived = notes.map { note ->
+            if (note.isMarkdownForIndex()) {
+                parseDerivedNoteIndex(note.relativePath, note.content)
+            } else {
+                null
+            }
+        }
+        val prepared = notes.mapIndexed { index, note ->
+            note.withDerivedIndex(derived[index]?.firstImagePath)
+        }
         upsertNotes(prepared)
         val paths = prepared.map { it.relativePath }
         // sqlite variable limit: chunk the IN lists like the batches above
@@ -526,11 +550,13 @@ interface RepoDatabaseDao {
             deleteTagsOfNotes(chunk)
             deleteLinksOfNotes(chunk)
         }
-        val tags = prepared.flatMap { note ->
-            derivedTags(note).map { NoteTag(note.relativePath, it) }
+        val tags = prepared.flatMapIndexed { index, note ->
+            derived[index]?.tags.orEmpty().map { NoteTag(note.relativePath, it) }
         }
         if (tags.isNotEmpty()) insertNoteTags(tags)
-        val links = prepared.flatMap { derivedLinks(it) }
+        val links = prepared.flatMapIndexed { index, note ->
+            derived[index]?.let { derivedLinks(note, it) }.orEmpty()
+        }
         if (links.isNotEmpty()) insertNoteLinks(links)
     }
 
@@ -580,22 +606,19 @@ interface RepoDatabaseDao {
      */
     @Transaction
     suspend fun ensureNoteFoldersFor(relativePaths: List<String>) {
-        val knownFolders = folderPaths().toHashSet()
-        val missing = mutableListOf<NoteFolder>()
-
+        // INSERT OR IGNORE the ancestors directly: loading every folder
+        // path in the repository to diff against a handful of ancestors
+        // made every save/create/share O(folders).
+        val ancestors = LinkedHashSet<String>()
+        ancestors.add("")
         relativePaths.forEach { relativePath ->
             var parent = relativePath.substringBeforeLast("/", missingDelimiterValue = "")
             while (parent.isNotEmpty()) {
-                if (knownFolders.add(parent)) {
-                    missing.add(NoteFolder.new(parent))
-                }
+                ancestors.add(parent)
                 parent = parent.substringBeforeLast("/", missingDelimiterValue = "")
             }
         }
-
-        if (missing.isNotEmpty()) {
-            insertNoteFoldersIgnore(missing)
-        }
+        insertNoteFoldersIgnore(ancestors.map { NoteFolder.new(it) })
     }
 
     /**
@@ -655,22 +678,16 @@ private fun Note.isMarkdownForIndex(): Boolean {
         extension.equals("markdown", ignoreCase = true)
 }
 
-private fun Note.withDerivedIndex(): Note = copy(
+private fun Note.withDerivedIndex(firstImage: String?): Note = copy(
     nameLower = noteNameKey(relativePath),
-    firstImagePath = if (isMarkdownForIndex()) {
-        firstImagePath(relativePath, content).orEmpty()
-    } else {
-        ""
-    },
+    firstImagePath = firstImage.orEmpty(),
+    preview = content.take(GRID_NOTE_PREVIEW_CHARS),
+    pathLower = relativePath.lowercase(),
 )
 
-private fun derivedTags(note: Note): Set<String> =
-    if (note.isMarkdownForIndex()) parseTags(note.content) else emptySet()
-
-private fun derivedLinks(note: Note): List<NoteLink> {
-    if (!note.isMarkdownForIndex()) return emptyList()
+private fun derivedLinks(note: Note, derived: DerivedNoteIndex): List<NoteLink> {
     val links = mutableListOf<NoteLink>()
-    for (link in parseWikiLinks(note.content)) {
+    for (link in derived.wikiLinks) {
         if (link.embed) continue
         if (link.target.isEmpty()) continue
         links.add(
@@ -683,7 +700,7 @@ private fun derivedLinks(note: Note): List<NoteLink> {
         )
     }
     // relative markdown links to other notes count for backlinks too
-    for (reference in parseMarkdownReferences(note.content)) {
+    for (reference in derived.references) {
         if (reference.isImage) continue
         val resolved = resolveRelativeDestination(note.relativePath, reference.destination)
             ?: continue
@@ -705,16 +722,59 @@ private fun derivedLinks(note: Note): List<NoteLink> {
     return links.distinctBy { it.rawTarget }
 }
 
-private fun gridSortColumn(sortOrder: SortOrder): String = when (sortOrder) {
-    SortOrder.AZ -> "Notes.fileName ASC"
-    SortOrder.ZA -> "Notes.fileName DESC"
-    SortOrder.MostRecent -> "Notes.lastModifiedTimeMillis DESC"
-    SortOrder.Oldest -> "Notes.lastModifiedTimeMillis ASC"
+private fun gridSortColumn(sortOrder: SortOrder): String {
+    // relativePath tiebreaker: equal names/timestamps otherwise make page
+    // boundaries unstable (duplicated or skipped cards while scrolling)
+    val column = when (sortOrder) {
+        SortOrder.AZ -> "Notes.fileName ASC"
+        SortOrder.ZA -> "Notes.fileName DESC"
+        SortOrder.MostRecent -> "Notes.lastModifiedTimeMillis DESC"
+        SortOrder.Oldest -> "Notes.lastModifiedTimeMillis ASC"
+    }
+    return "$column, Notes.relativePath ASC"
 }
 
 /**
- * The columns a grid/list card needs, with the content cut to a preview
- * ([previewLimit] null = full content, for the full-height card setting).
+ * ORDER BY prefix floating pinned notes first, with its bind args. Pinned
+ * paths live in preferences (device-local, works for every extension,
+ * no commit noise); injecting them as a CASE keeps paging in SQL so a
+ * pinned note beyond page 1 still floats up.
+ */
+private fun pinnedOrderClause(pinnedPaths: List<String>): Pair<String, List<Any>> {
+    val pinned = pinnedPaths.distinct().take(200)
+    if (pinned.isEmpty()) return "" to emptyList()
+    val placeholders = pinned.joinToString(",") { "?" }
+    return "CASE WHEN Notes.relativePath IN ($placeholders) THEN 0 ELSE 1 END, " to
+        pinned.map { it as Any }
+}
+
+/**
+ * Recursive descendant-folder CTE for [folder], or empty clauses at the
+ * root where every note matches. Returns (cte, where, args); the search
+ * query reuses the CTE with its own condition.
+ */
+private fun descendantFolderClause(
+    folder: String,
+): Triple<String, String, List<Any>> {
+    if (folder.isEmpty()) return Triple("", "", emptyList())
+    val cte = """
+        WITH RECURSIVE descendant_folders(folderPath) AS (
+            SELECT ?
+            UNION ALL
+            SELECT f.relativePath
+            FROM NoteFolders AS f
+            JOIN descendant_folders AS d ON f.parentPath = d.folderPath
+        )
+    """.trimIndent()
+    val where = "WHERE Notes.parentPath IN (SELECT folderPath FROM descendant_folders)"
+    return Triple(cte, where, listOf(folder))
+}
+
+/**
+ * The columns a grid/list card needs. [previewLimit] null = full content
+ * (full-height card setting); otherwise the stored preview column is
+ * aliased as content, so a page load never touches the overflow pages of
+ * large note rows.
  *
  * `isUnique` used to be a window COUNT over the whole matching set, which
  * forced SQLite to materialize and sort every matching note before it
@@ -722,13 +782,13 @@ private fun gridSortColumn(sortOrder: SortOrder): String = when (sortOrder) {
  * bounded by the page size. A name duplicated anywhere in the repository
  * now counts as not unique, so the card shows the path to disambiguate.
  */
-private fun gridNoteColumns(previewLimit: Int?): Pair<String, List<Any>> {
+private fun gridNoteColumns(previewLimit: Int?): String {
     val content = if (previewLimit == null) {
         "Notes.content AS content"
     } else {
-        "substr(Notes.content, 1, ?) AS content"
+        "Notes.preview AS content"
     }
-    val columns = """
+    return """
         Notes.relativePath AS relativePath,
         $content,
         Notes.lastModifiedTimeMillis AS lastModifiedTimeMillis,
@@ -739,14 +799,14 @@ private fun gridNoteColumns(previewLimit: Int?): Pair<String, List<Any>> {
         Notes.sizeBytes AS sizeBytes,
         Notes.nameLower AS nameLower,
         Notes.firstImagePath AS firstImagePath,
+        Notes.preview AS preview,
+        Notes.pathLower AS pathLower,
         CASE WHEN NOT EXISTS (
             SELECT 1 FROM Notes AS duplicate
             WHERE duplicate.fileName = Notes.fileName
               AND duplicate.relativePath <> Notes.relativePath
         ) THEN 1 ELSE 0 END AS isUnique
     """.trimIndent()
-    val args = if (previewLimit == null) emptyList() else listOf<Any>(previewLimit)
-    return columns to args
 }
 
 object Rank : SQLiteDatabase.Function {
@@ -789,32 +849,4 @@ object Rank : SQLiteDatabase.Function {
         result.set(score)
     }
 
-}
-
-object ParentPath : SQLiteDatabase.Function {
-    override fun callback(
-        args: SQLiteDatabase.Function.Args?,
-        result: SQLiteDatabase.Function.Result?
-    ) {
-        if (args == null || result == null) return
-
-        val path = args.getString(0) ?: return
-
-        if (path == "") return
-
-        result.set(path.substringBeforeLast("/", missingDelimiterValue = ""))
-    }
-}
-
-object FullName : SQLiteDatabase.Function {
-    override fun callback(
-        args: SQLiteDatabase.Function.Args?,
-        result: SQLiteDatabase.Function.Result?
-    ) {
-        if (args == null || result == null) return
-
-        val path = args.getString(0) ?: return
-
-        result.set(path.substringAfterLast("/"))
-    }
 }

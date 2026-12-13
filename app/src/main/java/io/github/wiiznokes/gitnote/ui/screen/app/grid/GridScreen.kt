@@ -9,6 +9,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,7 @@ import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -200,6 +203,12 @@ fun GridScreen(
                 updateSettings = vm::updateSettings,
                 unselectAllNotes = vm::unselectAllNotes,
                 deleteSelectedNotes = vm::deleteSelectedNotes,
+                pinSelectedNotes = { vm.setPinnedSelected(true) },
+                unpinSelectedNotes = { vm.setPinnedSelected(false) },
+                sortOrder = vm.prefs.sortOrder.getAsState().value,
+                onSortOrderChange = { order ->
+                    vm.updateSettings { sortOrder.update(order) }
+                },
                 onOpenDeletedNotes = onOpenDeletedNotes,
                 onOpenConflicts = onOpenConflicts,
             )
@@ -231,11 +240,18 @@ private fun GridView(
     val currentNoteFolderRelativePath by vm.currentNoteFolderRelativePath.collectAsStateWithLifecycle()
 
     val selectionActive = selectedNotes.isNotEmpty()
+    val selectedPaths = remember(selectedNotes) {
+        selectedNotes.mapTo(HashSet()) { it.relativePath }
+    }
+    val pinnedPaths by vm.pinnedPaths.collectAsStateWithLifecycle()
+    val onTogglePin = remember(vm) {
+        { note: Note -> vm.togglePin(note.relativePath) }
+    }
 
     // Stable callbacks so the note items can skip recomposition: passing the
     // view model or the selected-notes list down made every visible card
     // recompose whenever the selection (or anything above) changed.
-    val onNoteClick = remember(vm, onEditClick, selectionActive) {
+    val onNoteClick = remember(vm, onEditClick, selectionActive, selectedPaths) {
         { gridNote: GridNote ->
             if (!selectionActive) {
                 // pages carry only a content preview: fetch the full note
@@ -243,7 +259,10 @@ private fun GridView(
                     onEditClick(note, EditType.Update)
                 }
             } else {
-                vm.selectNote(gridNote.note, add = !gridNote.selected)
+                vm.selectNote(
+                    gridNote.note,
+                    add = gridNote.note.relativePath !in selectedPaths,
+                )
             }
         }
     }
@@ -313,6 +332,9 @@ private fun GridView(
                     onDeleteNote = onDeleteNote,
                     onSelectNote = onSelectNote,
                     onOpenHistory = onOpenHistory,
+                    selectedPaths = selectedPaths,
+                    pinnedPaths = pinnedPaths,
+                    onTogglePin = onTogglePin,
                     vm = vm,
                 )
             }
@@ -333,6 +355,9 @@ private fun GridView(
                     onDeleteNote = onDeleteNote,
                     onSelectNote = onSelectNote,
                     onOpenHistory = onOpenHistory,
+                    selectedPaths = selectedPaths,
+                    pinnedPaths = pinnedPaths,
+                    onTogglePin = onTogglePin,
                 )
             }
         }
@@ -368,6 +393,9 @@ private fun GridNotesView(
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
     onOpenHistory: (String) -> Unit,
+    selectedPaths: Set<String>,
+    pinnedPaths: Set<String>,
+    onTogglePin: (Note) -> Unit,
     vm: GridViewModel,
 ) {
 
@@ -393,7 +421,7 @@ private fun GridNotesView(
 
         items(
             count = gridNotes.itemCount,
-            key = gridNotes.itemKey { it.note.id },
+            key = gridNotes.itemKey { it.note.relativePath },
             contentType = { "note" }
         ) { index ->
             val gridNote = gridNotes[index] ?: return@items
@@ -441,6 +469,9 @@ private fun GridNotesView(
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
                 onOpenHistory = onOpenHistory,
+                selected = gridNote.note.relativePath in selectedPaths,
+                pinned = gridNote.note.relativePath in pinnedPaths,
+                onTogglePin = onTogglePin,
                 modifier = Modifier.padding(3.dp)
             )
         }
@@ -464,6 +495,9 @@ private fun NoteCard(
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
     onOpenHistory: (String) -> Unit,
+    selected: Boolean,
+    pinned: Boolean,
+    onTogglePin: (Note) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dropDownExpanded = remember {
@@ -482,7 +516,7 @@ private fun NoteCard(
             BorderStroke(
                 width = 2.dp, color = MaterialTheme.colorScheme.primary
             )
-        } else if (gridNote.selected) {
+        } else if (selected) {
             BorderStroke(
                 width = 2.dp, color = MaterialTheme.colorScheme.onSurface
             )
@@ -519,6 +553,8 @@ private fun NoteCard(
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
                 onOpenHistory = onOpenHistory,
+                pinned = pinned,
+                onTogglePin = onTogglePin,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -528,14 +564,27 @@ private fun NoteCard(
                 verticalArrangement = Arrangement.Top,
                 horizontalAlignment = Alignment.Start,
             ) {
-                Text(
-                    text = title,
+                Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = MaterialTheme.colorScheme.tertiary
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    if (pinned) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
 
                 if (firstImagePath.isNotEmpty()) {
                     AttachmentThumbnail(
@@ -575,6 +624,8 @@ internal fun NoteActionsDropdown(
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
     onOpenHistory: (String) -> Unit,
+    pinned: Boolean,
+    onTogglePin: (Note) -> Unit,
     dropDownExpanded: MutableState<Boolean>,
     clickPosition: MutableState<Offset>,
 ) {
@@ -582,17 +633,23 @@ internal fun NoteActionsDropdown(
     val deleteText = stringResource(R.string.delete_this_note)
     val selectText = stringResource(R.string.select_multiple_notes)
     val historyText = stringResource(R.string.note_history)
+    val pinText = stringResource(if (pinned) R.string.unpin_note else R.string.pin_note)
     val options = remember(
         gridNote.note.relativePath,
         selectionActive,
         deleteText,
         selectText,
         historyText,
+        pinText,
         onDeleteNote,
         onSelectNote,
         onOpenHistory,
+        onTogglePin,
     ) {
         listOf(
+            CustomDropDownModel(
+                text = pinText,
+                onClick = { onTogglePin(gridNote.note) }),
             CustomDropDownModel(
                 text = historyText,
                 onClick = { onOpenHistory(gridNote.note.relativePath) }),

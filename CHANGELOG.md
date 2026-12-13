@@ -5,6 +5,20 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- a draggable fast-scroll thumb on the right edge of a long file: drag or tap the track to jump through the note, with a percent bubble while dragging. In the editor it moves the caret (and hides the keyboard); in the locked markdown preview it scrolls the preview
+- find & replace in a note (editor More menu): match count, previous/next, match-case toggle, replace one or all as a single undo step; in the locked preview it scrolls to the match
+- note outline (editor More menu): markdown headings and code class/function declarations, tap to jump
+- word / character / line count and reading time in the editor More menu
+- pin notes: long-press a note (or use multi-select) to pin it to the top of the grid/list, with a pin marker on the card/row. Pins are stored on the device, work for every file type and create no git commits
+- quick sort order in the notes overflow menu, without opening Settings
+
+### Changed
+
+- deep performance pass: folder tree queries join on a stored indexed parent column instead of a custom SQL function per row (and the root view skips the folder CTE entirely), grid pages read a stored preview column instead of substr-ing large note rows, tag filtering uses the covering index, search matches without accents (unicode61 remove_diacritics, so "ghi chu" finds "ghi chú"), indexing parses tags/links/images in one pass instead of masking the note ~6 times, the locked preview preprocesses off the main thread with a remembered markdown parser, wikilink autocomplete is one query instead of N+1, selection no longer remaps all paging data, list thumbnails decode at list size with capped/coalesced decodes, and the editor avoids full-text copies/comparisons per keystroke and caret move
+- the derived-index database moves to v6 and re-indexes once on first open; note files are not touched
+
 ## [26.12.2]
 
 ### Fixed

@@ -212,6 +212,11 @@ class AppPreferences(
     val sortOrder = enumPreference("sortOrder", SortOrder.MostRecent)
     val sortOrderFolder = enumPreference("sortOrderFolder", SortOrder.AZ)
 
+    // Pinned notes float to the top of the grid/list. Device-local on
+    // purpose: works for every file extension (frontmatter would be
+    // markdown-only) and toggling creates no git commit noise.
+    val pinnedPaths = setPreference("pinnedPaths", emptySet())
+
     val noteMinWidth = enumPreference("noteMinWidth", NoteMinWidth.Default)
     val showFullNoteHeight = booleanPreference("showFullNoteHeight", false)
     val noteViewType = enumPreference("noteViewType", NoteViewType.Grid)

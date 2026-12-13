@@ -1,7 +1,6 @@
 package io.github.wiiznokes.gitnote.ui.screen.app.edit
 
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +52,6 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import com.mikepenz.markdown.m3.Markdown
 import io.github.wiiznokes.gitnote.MyApp
 import io.github.wiiznokes.gitnote.R
 import io.github.wiiznokes.gitnote.data.room.Note
@@ -68,6 +66,7 @@ import io.github.wiiznokes.gitnote.manager.preprocessForPreview
 import io.github.wiiznokes.gitnote.ui.component.FullScreenImage
 import io.github.wiiznokes.gitnote.ui.component.LocalImageTransformer
 import io.github.wiiznokes.gitnote.ui.component.openAttachmentExternal
+import io.github.wiiznokes.gitnote.ui.screen.app.grid.MarkdownPreview
 import io.github.wiiznokes.gitnote.ui.viewmodel.edit.MarkDownVM
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +93,7 @@ fun MarkDownContent(
     onOpenNoteTarget: (String) -> Unit = {},
     onOpenBacklink: (Note) -> Unit = {},
     onOpenTag: (String) -> Unit = {},
+    previewScrollState: ScrollState,
 ) {
     if (!isReadOnlyModeActive) {
         GenericTextField(
@@ -111,31 +111,36 @@ fun MarkDownContent(
     val assetsFolder by vm.prefs.assetsFolder.getAsState()
     val text = textContent.value.text
 
-    // Which wikilinks have no note yet (marked in the preview). No debounce:
-    // the text cannot change while locked, and resolving late would swap the
-    // preview content under a selection the user just started by long
-    // pressing to copy.
-    val unresolvedTargets by produceState<Set<String>>(
-        initialValue = emptySet(),
+    // Preview preprocessing (wikilink resolution, link/tag rewriting)
+    // parses the whole note several times: on a long note that is tens of
+    // milliseconds, so it runs off the main thread and the preview only
+    // appears once it is final. Showing an intermediate version and
+    // swapping it when resolution lands would move the text under a
+    // selection the user just started by long pressing to copy.
+    val preview by produceState<PreviewData?>(
+        initialValue = null,
         text,
         notePath,
     ) {
-        val targets = parseWikiLinks(text)
-            .filter { !it.embed }
-            .map { it.target }
-            .distinct()
-        value = withContext(Dispatchers.IO) {
-            val storage = MyApp.appModule.storageManager
-            targets.filter { target ->
-                storage.resolveWikiLink(target, notePath) is WikiResolution.Unresolved
-            }.toSet()
+        value = withContext(Dispatchers.Default) {
+            val targets = parseWikiLinks(text)
+                .filter { !it.embed }
+                .map { it.target }
+                .distinct()
+            val unresolved = withContext(Dispatchers.IO) {
+                val storage = MyApp.appModule.storageManager
+                targets.filter { target ->
+                    storage.resolveWikiLink(target, notePath) is WikiResolution.Unresolved
+                }.toSet()
+            }
+            PreviewData(
+                content = preprocessForPreview(text, notePath, unresolved),
+                tags = parseTags(text).sorted(),
+            )
         }
     }
-
-    val previewContent = remember(text, notePath, unresolvedTargets) {
-        preprocessForPreview(text, notePath, unresolvedTargets)
-    }
-    val noteTags = remember(text) { parseTags(text).sorted() }
+    val previewContent = preview?.content ?: ""
+    val noteTags = preview?.tags ?: emptyList()
 
     var fullScreenImage by remember { mutableStateOf<File?>(null) }
     val imageTransformer = remember(repoPath, notePath, assetsFolder) {
@@ -176,11 +181,10 @@ fun MarkDownContent(
         }
     }
 
-    // Keep the preview scroll across lock/unlock, and start the first
+    // Scroll state is hoisted to EditScreen so the fast-scroll thumb and
+    // find/outline jumps can drive the preview too. Start the first
     // locked view near the caret instead of at the top of a long note.
-    val scrollState = rememberSaveable(notePath, saver = ScrollState.Saver) {
-        ScrollState(0)
-    }
+    val scrollState = previewScrollState
     var positioned by rememberSaveable(notePath) { mutableStateOf(false) }
     LaunchedEffect(notePath) {
         if (!positioned) {
@@ -220,7 +224,7 @@ fun MarkDownContent(
 
             CompositionLocalProvider(LocalUriHandler provides uriHandler) {
                 SelectionContainer {
-                    Markdown(
+                    MarkdownPreview(
                         content = previewContent,
                         imageTransformer = imageTransformer,
                     )
@@ -272,7 +276,7 @@ fun TextFormatRow(
         modifier = modifier
             .fillMaxWidth()
             .height(bottomBarHeight)
-            .scrollable(rememberScrollState(initial = 0), orientation = Orientation.Horizontal),
+            .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -342,3 +346,8 @@ fun TextFormatRow(
         )
     }
 }
+
+private data class PreviewData(
+    val content: String,
+    val tags: List<String>,
+)
