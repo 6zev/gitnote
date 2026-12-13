@@ -141,7 +141,7 @@ open class TextVM() : ViewModel() {
         _content.value = textFieldValue.copy()
         history.add(HistoryItem(textFieldValue))
 
-        Log.d(TAG, "init: $previousNote, $editType")
+        Log.d(TAG, "init: ${previousNote.relativePath}, $editType")
     }
 
     constructor(
@@ -166,7 +166,7 @@ open class TextVM() : ViewModel() {
         _content.value = textFieldValue.copy()
         history.add(HistoryItem(textFieldValue))
 
-        Log.d(TAG, "init saved: $previousNote, $editType")
+        Log.d(TAG, "init saved: ${previousNote.relativePath}, $editType")
     }
 
     enum class IsSimilarResult {
@@ -195,7 +195,9 @@ open class TextVM() : ViewModel() {
         // Taking it as is moves the caret back to where that copy was, and the
         // field then scrolls back to the top of a long note. So keep our own
         // text and only take the selection.
-        if (v.text == current.text) {
+        // length first: typing/deleting changes it, so the full-text
+        // comparison (O(note size) per keystroke) is usually skipped
+        if (v.text.length == current.text.length && v.text == current.text) {
 
             val reconciled = current.copy(
                 selection = v.selection,
@@ -293,40 +295,32 @@ open class TextVM() : ViewModel() {
 
         cleanHistory()
 
-        viewModelScope.launch {
-            _historyManager.emit(
-                History(
-                    size = history.size,
-                    index = history.size - 1
-                )
-            )
-        }
+        // bound the retained snapshots (see HistoryCap.kt)
+        val drop = historyEntriesToDrop(history.map { it.v.text.length })
+        repeat(drop) { history.removeAt(1) }
+
+        _historyManager.value = History(
+            size = history.size,
+            index = history.size - 1
+        )
     }
 
 
     fun undo() {
         val historyManager = historyManager.value
-        viewModelScope.launch {
-            _historyManager.emit(
-                History(
-                    size = historyManager.size,
-                    index = historyManager.index - 1
-                )
-            )
-        }
+        _historyManager.value = History(
+            size = historyManager.size,
+            index = historyManager.index - 1
+        )
         _content.value = history[historyManager.index - 1].v.copy()
     }
 
     fun redo() {
         val historyManager = historyManager.value
-        viewModelScope.launch {
-            _historyManager.emit(
-                History(
-                    size = historyManager.size,
-                    index = historyManager.index + 1
-                )
-            )
-        }
+        _historyManager.value = History(
+            size = historyManager.size,
+            index = historyManager.index + 1
+        )
         _content.value = history[historyManager.index + 1].v.copy()
     }
 

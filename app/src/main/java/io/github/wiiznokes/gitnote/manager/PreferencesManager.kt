@@ -18,6 +18,7 @@ import io.github.wiiznokes.gitnote.manager.PreferencesManager.Companion.editor
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 
 abstract class PreferencesManager(private val context: Context, name: String) {
@@ -70,24 +71,43 @@ abstract class Preference<T>(
     internal abstract fun Preferences.read(): T
     internal abstract fun MutablePreferences.write(value: T)
 
-    private val flow = dataStore.data.map { with(it) { read() } ?: default }.distinctUntilChanged()
+    /**
+     * Last known value. [getAsState] used to runBlocking on the main thread
+     * at every call site's first composition; with the cache that blocking
+     * read happens at most once per preference.
+     */
+    @Volatile
+    private var cached: T? = null
+
+    private val flow = dataStore.data
+        .map { with(it) { read() } ?: default }
+        .onEach { cached = it }
+        .distinctUntilChanged()
 
     fun getFlow() = flow
 
-    suspend fun get() = flow.first()
-    fun getBlocking() = runBlocking { get() }
+    suspend fun get(): T = flow.first()
+
+    fun getBlocking(): T = cached ?: runBlocking { get() }
 
     @Composable
     fun getAsState() = flow.collectAsStateWithLifecycle(initialValue = remember {
         getBlocking()
     })
 
-    suspend fun update(value: T) = dataStore.editor {
-        this@Preference.value = value
+    suspend fun update(value: T) {
+        dataStore.editor {
+            this@Preference.value = value
+        }
+        // keep the cache in sync even if nobody collects the flow
+        cached = value
     }
 
-    suspend fun reset() = dataStore.editor {
-        this@Preference.value = default
+    suspend fun reset() {
+        dataStore.editor {
+            this@Preference.value = default
+        }
+        cached = default
     }
 }
 

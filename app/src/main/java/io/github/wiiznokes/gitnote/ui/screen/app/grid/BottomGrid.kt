@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import io.github.wiiznokes.gitnote.data.room.Note
@@ -17,13 +18,13 @@ import kotlin.math.roundToInt
 @Composable
 fun FloatingActionButtons(
     vm: GridViewModel,
-    offset: Float,
+    offset: FloatState,
     onEditClick: (Note, EditType) -> Unit,
 ) {
 
     FloatingActionButton(
         modifier = Modifier
-            .offset { IntOffset(x = 0, y = -offset.roundToInt()) },
+            .offset { IntOffset(x = 0, y = -offset.floatValue.roundToInt()) },
         onClick = {
             onEditClick(vm.defaultNewNote(), EditType.Create)
         },

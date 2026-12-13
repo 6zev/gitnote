@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -55,17 +57,63 @@ fun MarkdownCustom(
     content: String,
     onClick: () -> Unit,
 ) {
-    CompositionLocalProvider(
-        LocalUriHandler provides object : UriHandler {
+    // Everything below used to be allocated by the default parameters of
+    // MarkdownCustomInner on every recomposition of every card: a new
+    // parser/flavour/typography each time also defeated the markdown
+    // library's own caching. Remember them per card instead.
+    val uriHandler = remember(onClick) {
+        object : UriHandler {
             override fun openUri(uri: String) {
                 onClick()
             }
         }
+    }
+    val flavour = remember { GFMFlavourDescriptor() }
+    val parser = remember(flavour) {
+        MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable)
+    }
+    // markdownTypographyScaled/markdownPadding/... are @Composable factory
+    // functions of the library, so they cannot be built inside remember {};
+    // they only allocate small value objects. The expensive/stateful pieces
+    // (parser, flavour, components) are remembered above/below.
+    val markdownTypography = markdownTypographyScaled(typography = MaterialTheme.typography)
+    val components = remember {
+        markdownComponents(checkbox = {
+            MarkdownCheckBox(
+                it.content,
+                it.node,
+                it.typography.text
+            )
+        })
+    }
+    val padding = markdownPadding()
+    val dimens = markdownDimens()
+    val imageTransformer = remember { NoOpImageTransformerImpl() }
+    val annotator = markdownAnnotator()
+    val extendedSpans = markdownExtendedSpans()
+    val inlineContent = markdownInlineContent()
+    val animations = markdownAnimations()
+    val referenceLinkHandler = remember { ReferenceLinkHandlerImpl() }
+
+    CompositionLocalProvider(
+        LocalUriHandler provides uriHandler
     ) {
         MarkdownCustomInner(
             content = content,
+            typography = markdownTypography,
             modifier = Modifier
-                .verticalScroll(state = rememberScrollState(), enabled = false)
+                .verticalScroll(state = rememberScrollState(), enabled = false),
+            padding = padding,
+            dimens = dimens,
+            flavour = flavour,
+            parser = parser,
+            imageTransformer = imageTransformer,
+            annotator = annotator,
+            extendedSpans = extendedSpans,
+            inlineContent = inlineContent,
+            components = components,
+            animations = animations,
+            referenceLinkHandler = referenceLinkHandler,
         )
     }
 }
@@ -74,7 +122,7 @@ fun MarkdownCustom(
 fun MarkdownCustomInner(
     content: String,
     colors: MarkdownColors = markdownColor(),
-    typography: MarkdownTypography = markdownTypographyScaled(),
+    typography: MarkdownTypography,
     modifier: Modifier = Modifier.fillMaxSize(),
     padding: MarkdownPadding = markdownPadding(),
     dimens: MarkdownDimens = markdownDimens(),
@@ -133,31 +181,32 @@ private fun TextUnit.scale(scale: Float): TextUnit =
 
 @Composable
 fun markdownTypographyScaled(
+    typography: Typography,
     scale: Float = 0.85f
 ): MarkdownTypography = markdownTypography(
-    h1 = MaterialTheme.typography.headlineLarge,
-    h2 = MaterialTheme.typography.headlineMedium,
-    h3 = MaterialTheme.typography.headlineSmall,
-    h4 = MaterialTheme.typography.titleLarge,
-    h5 = MaterialTheme.typography.titleMedium,
-    h6 = MaterialTheme.typography.titleSmall,
-    text = MaterialTheme.typography.bodyLarge.scaled(scale),
-    code = MaterialTheme.typography.bodyMedium
+    h1 = typography.headlineLarge,
+    h2 = typography.headlineMedium,
+    h3 = typography.headlineSmall,
+    h4 = typography.titleLarge,
+    h5 = typography.titleMedium,
+    h6 = typography.titleSmall,
+    text = typography.bodyLarge.scaled(scale),
+    code = typography.bodyMedium
         .scaled(scale)
         .copy(fontFamily = FontFamily.Monospace),
-    inlineCode = MaterialTheme.typography.bodyLarge
+    inlineCode = typography.bodyLarge
         .scaled(scale)
         .copy(fontFamily = FontFamily.Monospace),
-    quote = MaterialTheme.typography.bodyMedium
+    quote = typography.bodyMedium
         .scaled(scale)
         .plus(SpanStyle(fontStyle = FontStyle.Italic)),
-    paragraph = MaterialTheme.typography.bodyLarge.scaled(scale),
-    ordered = MaterialTheme.typography.bodyLarge.scaled(scale),
-    bullet = MaterialTheme.typography.bodyLarge.scaled(scale),
-    list = MaterialTheme.typography.bodyLarge.scaled(scale),
-    table = MaterialTheme.typography.bodyLarge.scaled(scale),
+    paragraph = typography.bodyLarge.scaled(scale),
+    ordered = typography.bodyLarge.scaled(scale),
+    bullet = typography.bodyLarge.scaled(scale),
+    list = typography.bodyLarge.scaled(scale),
+    table = typography.bodyLarge.scaled(scale),
     textLink = TextLinkStyles(
-        style = MaterialTheme.typography.bodyLarge
+        style = typography.bodyLarge
             .scaled(scale)
             .copy(
                 fontWeight = FontWeight.Bold,

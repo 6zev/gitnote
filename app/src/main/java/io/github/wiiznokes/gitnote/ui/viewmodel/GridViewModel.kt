@@ -20,14 +20,19 @@ import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 class GridViewModel : ViewModel() {
 
@@ -101,15 +106,13 @@ class GridViewModel : ViewModel() {
     }
 
     fun search(query: String) {
-        viewModelScope.launch {
-            _query.emit(query)
-        }
+        // direct assignment: a launch per keystroke only adds dispatch
+        // latency and can reorder rapid updates
+        _query.value = query
     }
 
     fun clearQuery() {
-        viewModelScope.launch {
-            _query.emit("")
-        }
+        _query.value = ""
     }
 
     fun openFolder(relativePath: String) {
@@ -147,18 +150,16 @@ class GridViewModel : ViewModel() {
     /**
      * @param add true if the note must be selected, false otherwise
      */
-    fun selectNote(note: Note, add: Boolean) = viewModelScope.launch {
-        if (add) {
+    fun selectNote(note: Note, add: Boolean) {
+        _selectedNotes.value = if (add) {
             selectedNotes.value.plus(note)
         } else {
             selectedNotes.value.minus(note)
-        }.let {
-            _selectedNotes.emit(it)
         }
     }
 
-    fun unselectAllNotes() = viewModelScope.launch {
-        _selectedNotes.emit(emptyList())
+    fun unselectAllNotes() {
+        _selectedNotes.value = emptyList()
     }
 
     fun deleteSelectedNotes() {
@@ -205,18 +206,35 @@ class GridViewModel : ViewModel() {
     }
 
 
+    /**
+     * The text field updates [query] on every keystroke, but rebuilding the
+     * pager and running the FTS query per character is what made typing in
+     * the search bar lag. Clearing the query applies immediately.
+     */
+    @OptIn(FlowPreview::class)
+    private val debouncedQuery = query
+        .debounce { if (it.isEmpty()) Duration.ZERO else 250.milliseconds }
+        .distinctUntilChanged()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val gridNotes = combine(
         currentNoteFolderRelativePath,
         prefs.sortOrder.getFlow(),
-        query,
+        debouncedQuery,
     ) { currentNoteFolderRelativePath, sortOrder, query ->
         Triple(currentNoteFolderRelativePath, sortOrder, query)
     }.flatMapLatest { triple ->
         val (currentNoteFolderRelativePath, sortOrder, query) = triple
 
         Pager(
-            config = PagingConfig(pageSize = 50),
+            // bounded: the default initialLoadSize (150) and unbounded
+            // maxSize kept the full content of every loaded note in memory
+            config = PagingConfig(
+                pageSize = 50,
+                initialLoadSize = 50,
+                prefetchDistance = 25,
+                maxSize = 300,
+            ),
             pagingSourceFactory = {
                 if (query.isEmpty()) {
                     dao.gridNotes(currentNoteFolderRelativePath, sortOrder)
@@ -226,10 +244,12 @@ class GridViewModel : ViewModel() {
             }
         ).flow.cachedIn(viewModelScope)
     }.combine(selectedNotes) { gridNotes, selectedNotes ->
+        val selectedIds = selectedNotes.mapTo(HashSet()) { it.id }
         gridNotes.map { gridNote ->
-            gridNote.copy(
-                selected = selectedNotes.contains(gridNote.note)
-            )
+            val selected = gridNote.note.id in selectedIds
+            // keep the same instance when nothing changed for this note
+            if (selected == gridNote.selected) gridNote
+            else gridNote.copy(selected = selected)
         }
     }.stateIn(
         CoroutineScope(Dispatchers.IO), SharingStarted.WhileSubscribed(5000), PagingData.empty()

@@ -3,9 +3,11 @@ name: Debug Build
 on:
   workflow_dispatch:
 
+# Rolling prerelease: serialize runs so two dispatches cannot race on
+# deleting/recreating the debug-latest tag and release.
 concurrency:
-  group: ${{ github.sha }}-${{ github.workflow }}-debug
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-debug-latest
+  cancel-in-progress: false
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -60,8 +62,16 @@ jobs:
           # https://stackoverflow.com/questions/71458189/github-action-workflow-call-does-not-use-up-to-date-input-values
           mv app/build/outputs/apk/debug/app-debug.apk packages/gitnote-debug.apk
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: gitnote-debug
-          path: packages/*
-          if-no-files-found: error
+      - name: Publish rolling debug prerelease
+        run: |
+          # delete the previous rolling release (the tag is force-moved below)
+          gh release delete debug-latest --yes || true
+
+          git tag -f debug-latest "$GITHUB_SHA"
+          git push origin refs/tags/debug-latest --force
+
+          # https://cli.github.com/manual/gh_release_create
+          gh release create debug-latest --title "debug (latest)" \
+            --verify-tag --prerelease --target "$GITHUB_SHA" \
+            --notes "Rolling debug build of $GITHUB_SHA. This is a debug variant (applicationId io.github.wiiznokes.gitnote.debug), so it installs alongside the release/nightly builds and is not optimized like them." \
+            ./packages/gitnote-debug.apk

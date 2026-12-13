@@ -1,5 +1,7 @@
 package io.github.wiiznokes.gitnote.ui.screen.app.grid
 
+import android.view.MotionEvent
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,9 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import io.github.wiiznokes.gitnote.data.room.Note
-import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.GridNote
-import io.github.wiiznokes.gitnote.ui.viewmodel.GridViewModel
 import java.text.DateFormat
 import java.util.Date
 
@@ -44,10 +43,11 @@ internal fun NoteListView(
     gridNotes: LazyPagingItems<GridNote>,
     listState: LazyListState,
     modifier: Modifier = Modifier,
-    selectedNotes: List<Note>,
-    showFullPathOfNotes: Boolean,
-    onEditClick: (Note, EditType) -> Unit,
-    vm: GridViewModel,
+    selectionActive: Boolean,
+    currentNoteFolderRelativePath: String,
+    onNoteClick: (GridNote) -> Unit,
+    onDeleteNote: (Note) -> Unit,
+    onSelectNote: (Note) -> Unit,
 ) {
 
     LazyColumn(
@@ -60,15 +60,35 @@ internal fun NoteListView(
 
         items(
             count = gridNotes.itemCount,
-            key = gridNotes.itemKey { it.note.id }
+            key = gridNotes.itemKey { it.note.id },
+            contentType = { "note" }
         ) { index ->
             val gridNote = gridNotes[index] ?: return@items
+
+            // plain params, see NoteCard: Note.equals is id-only
+            val title = remember(
+                gridNote.note.relativePath,
+                currentNoteFolderRelativePath,
+            ) {
+                if (currentNoteFolderRelativePath.isEmpty()) {
+                    gridNote.note.relativePath
+                } else {
+                    gridNote.note.relativePath.substring(currentNoteFolderRelativePath.length + 1)
+                }
+            }
+            val formattedDate = remember(gridNote.note.lastModifiedTimeMillis) {
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    .format(Date(gridNote.note.lastModifiedTimeMillis))
+            }
+
             NoteListRow(
                 gridNote = gridNote,
-                vm = vm,
-                onEditClick = onEditClick,
-                selectedNotes = selectedNotes,
-                showFullPathOfNotes = showFullPathOfNotes,
+                title = title,
+                formattedDate = formattedDate,
+                selectionActive = selectionActive,
+                onNoteClick = onNoteClick,
+                onDeleteNote = onDeleteNote,
+                onSelectNote = onSelectNote,
             )
         }
 
@@ -81,18 +101,15 @@ internal fun NoteListView(
 @Composable
 private fun NoteListRow(
     gridNote: GridNote,
-    vm: GridViewModel,
-    onEditClick: (Note, EditType) -> Unit,
-    selectedNotes: List<Note>,
-    showFullPathOfNotes: Boolean,
+    title: String,
+    formattedDate: String,
+    selectionActive: Boolean,
+    onNoteClick: (GridNote) -> Unit,
+    onDeleteNote: (Note) -> Unit,
+    onSelectNote: (Note) -> Unit,
 ) {
     val dropDownExpanded = remember { mutableStateOf(false) }
     val clickPosition = remember { mutableStateOf(Offset.Zero) }
-
-    val formattedDate = remember(gridNote.note.lastModifiedTimeMillis) {
-        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-            .format(Date(gridNote.note.lastModifiedTimeMillis))
-    }
 
     val rowBackground =
         if (gridNote.selected) MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
@@ -104,24 +121,23 @@ private fun NoteListRow(
             .background(rowBackground)
             .combinedClickable(
                 onLongClick = { dropDownExpanded.value = true },
-                onClick = {
-                    if (selectedNotes.isEmpty()) {
-                        onEditClick(gridNote.note, EditType.Update)
-                    } else {
-                        vm.selectNote(gridNote.note, add = !gridNote.selected)
-                    }
-                }
+                onClick = { onNoteClick(gridNote) }
             )
             .pointerInteropFilter {
-                clickPosition.value = Offset(it.x, it.y)
+                // see NoteCard: only record the initial touch, not every
+                // move event while scrolling
+                if (it.action == MotionEvent.ACTION_DOWN) {
+                    clickPosition.value = Offset(it.x, it.y)
+                }
                 false
             }
     ) {
         Box {
             NoteActionsDropdown(
-                vm = vm,
                 gridNote = gridNote,
-                selectedNotes = selectedNotes,
+                selectionActive = selectionActive,
+                onDeleteNote = onDeleteNote,
+                onSelectNote = onSelectNote,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -142,14 +158,6 @@ private fun NoteListRow(
                 Column(
                     verticalArrangement = Arrangement.Center
                 ) {
-
-                    val currentNoteFolderRelativePath = vm.currentNoteFolderRelativePath.collectAsState().value
-
-                    val title = if (currentNoteFolderRelativePath.isEmpty()) {
-                        gridNote.note.relativePath
-                    } else {
-                        gridNote.note.relativePath.substring(currentNoteFolderRelativePath.length + 1)
-                    }
 
                     Text(
                         text = title,

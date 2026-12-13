@@ -30,6 +30,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -225,9 +226,9 @@ fun EditScreen(
             Box(
                 modifier = Modifier.weight(1f)
             ) {
-
-                val textContent = vm.content.value
-
+                // pass the State down and only read it in the leaf: reading
+                // vm.content here recomposed the whole column (bottom bar
+                // included) on every keystroke
                 when (vm) {
                     is MarkDownVM -> {
                         MarkDownContent(
@@ -235,7 +236,7 @@ fun EditScreen(
                             textFocusRequester = textFocusRequester,
                             onFinished = onFinished,
                             isReadOnlyModeActive = isReadOnlyModeActive,
-                            textContent = textContent
+                            textContent = vm.content
                         )
                     }
 
@@ -245,7 +246,7 @@ fun EditScreen(
                             textFocusRequester = textFocusRequester,
                             onFinished = onFinished,
                             isReadOnlyModeActive = isReadOnlyModeActive,
-                            textContent = textContent
+                            textContent = vm.content
                         )
                     }
                 }
@@ -296,31 +297,47 @@ fun GenericTextField(
     textFocusRequester: FocusRequester,
     onFinished: () -> Unit,
     isReadOnlyModeActive: Boolean = false,
-    textContent: TextFieldValue,
+    textContent: State<TextFieldValue>,
 ) {
+    // TextFieldDefaults.colors is a @Composable factory: it cannot be
+    // built inside remember {}, and it only allocates a small value object
+    val colorScheme = MaterialTheme.colorScheme
+    val colors = TextFieldDefaults.colors(
+        focusedContainerColor = colorScheme.background,
+        unfocusedContainerColor = colorScheme.background,
+        focusedTextColor = colorScheme.onBackground,
+        unfocusedTextColor = colorScheme.onBackground,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+    )
+    val typography = MaterialTheme.typography
+    val isCode = remember(vm.previousNote.relativePath) {
+        vm.previousNote.fileExtension().isCode()
+    }
+    // a monospace font makes source code and config files readable
+    val codeTextStyle = remember(typography, isCode) {
+        if (isCode) {
+            typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+        } else {
+            null
+        }
+    }
+    val textStyle = codeTextStyle ?: LocalTextStyle.current
+    val keyboardActions = remember(vm, onFinished) {
+        KeyboardActions(
+            onDone = { vm.save(onSuccess = onFinished) }
+        )
+    }
+
     TextField(
         modifier = Modifier
             .fillMaxSize()
             .focusRequester(textFocusRequester),
-        value = textContent,
+        value = textContent.value,
         onValueChange = { vm.onValueChange(it) },
-        // a monospace font makes source code and config files readable
-        textStyle = if (vm.previousNote.fileExtension().isCode()) {
-            MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
-        } else {
-            LocalTextStyle.current
-        },
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.background,
-            unfocusedContainerColor = MaterialTheme.colorScheme.background,
-            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-        ),
-        keyboardActions = KeyboardActions(
-            onDone = { vm.save(onSuccess = onFinished) }
-        ),
+        textStyle = textStyle,
+        colors = colors,
+        keyboardActions = keyboardActions,
         readOnly = isReadOnlyModeActive
     )
 

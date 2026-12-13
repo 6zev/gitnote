@@ -1,5 +1,6 @@
 package io.github.wiiznokes.gitnote.ui.screen.app
 
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -132,7 +133,8 @@ fun DrawerScreen(
 
             items(
                 drawerFolders,
-                key = { it.noteFolder.id }) { drawerNoteFolder ->
+                key = { it.noteFolder.id },
+                contentType = { "folder" }) { drawerNoteFolder ->
                 Box {
                     val dropDownExpanded = remember {
                         mutableStateOf(false)
@@ -173,7 +175,12 @@ fun DrawerScreen(
                                     }
                                 )
                                 .pointerInteropFilter {
-                                    clickPosition.value = Offset(it.x, it.y)
+                                    // only the initial touch: writing this
+                                    // state on every move event recomposes
+                                    // the dropdown while scrolling
+                                    if (it.action == MotionEvent.ACTION_DOWN) {
+                                        clickPosition.value = Offset(it.x, it.y)
+                                    }
                                     false
                                 },
                             horizontalArrangement = Arrangement.SpaceBetween,

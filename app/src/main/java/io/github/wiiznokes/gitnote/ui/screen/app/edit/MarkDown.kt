@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +40,7 @@ fun MarkDownContent(
     textFocusRequester: FocusRequester,
     onFinished: () -> Unit,
     isReadOnlyModeActive: Boolean,
-    textContent: TextFieldValue,
+    textContent: State<TextFieldValue>,
 ) {
     if (isReadOnlyModeActive) {
         Box(
@@ -51,7 +52,7 @@ fun MarkDownContent(
                 Markdown(
                     modifier = Modifier
                         .padding(15.dp),
-                    content = textContent.text,
+                    content = textContent.value.text,
                 )
             }
         }

@@ -26,7 +26,7 @@ class MarkDownVM : TextVM {
         // A long press (to select and copy) only changes the selection: the
         // smart editor must not touch it, otherwise it rewrites the text and
         // the selection of the note under the finger.
-        if (v.text == content.value.text) {
+        if (v.text.length == content.value.text.length && v.text == content.value.text) {
             super.onValueChange(v)
             return
         }
