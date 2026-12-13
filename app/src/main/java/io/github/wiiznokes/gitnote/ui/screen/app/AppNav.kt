@@ -114,6 +114,9 @@ fun AppScreen(
         }
     }
 
+    // tag tapped in a note preview: applied to the grid when we land there
+    var pendingTagFilter by remember { mutableStateOf<String?>(null) }
+
     var dailyOpening by remember { mutableStateOf(false) }
     fun openDailyNote() {
         // double tap: one editor, one daily note
@@ -207,6 +210,9 @@ fun AppScreen(
                     }
                 }
 
+                // shared files are copied + queued by MainActivity before
+                // they reach navigation; replaying the queue handles them
+                is ExternalAction.ShareFiles -> processPendingCaptures()
                 ExternalAction.ProcessPending -> processPendingCaptures()
                 ExternalAction.UnsupportedShare -> toast(R.string.share_unsupported)
             }
@@ -223,6 +229,8 @@ fun AppScreen(
 
             is AppDestination.Grid -> {
                 GridScreen(
+                    tagFilterRequest = pendingTagFilter,
+                    onTagFilterConsumed = { pendingTagFilter = null },
                     onSettingsClick = {
                         navController.navigate(
                             AppDestination.Settings(
@@ -253,6 +261,13 @@ fun AppScreen(
                 },
                 onOpenHistory = { path ->
                     navController.navigate(AppDestination.History(path))
+                },
+                onOpenNote = { note -> openNote(note) },
+                onOpenTag = { tag ->
+                    pendingTagFilter = tag
+                    navController.popUpTo { destination ->
+                        destination is AppDestination.Grid
+                    }
                 },
             )
 

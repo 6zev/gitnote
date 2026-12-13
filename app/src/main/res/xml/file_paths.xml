@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- App storage mode: the repository lives in filesDir/repo -->
+    <files-path
+        name="repo"
+        path="repo/" />
+    <!-- Device storage mode: the repository can be anywhere on shared
+         storage. Grants are per-URI and the path is validated to stay
+         inside the repository before a URI is issued. -->
+    <external-path
+        name="device"
+        path="." />
+    <cache-path
+        name="cache"
+        path="." />
+</paths>

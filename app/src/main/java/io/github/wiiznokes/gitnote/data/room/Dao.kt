@@ -14,7 +14,14 @@ import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import io.github.wiiznokes.gitnote.data.platform.NodeFs
 import io.github.wiiznokes.gitnote.manager.Progress
+import io.github.wiiznokes.gitnote.manager.firstImagePath
 import io.github.wiiznokes.gitnote.manager.isExtensionSupportedCached
+import io.github.wiiznokes.gitnote.manager.noteNameKey
+import io.github.wiiznokes.gitnote.manager.notePathKey
+import io.github.wiiznokes.gitnote.manager.parseMarkdownReferences
+import io.github.wiiznokes.gitnote.manager.parseTags
+import io.github.wiiznokes.gitnote.manager.parseWikiLinks
+import io.github.wiiznokes.gitnote.manager.resolveRelativeDestination
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import io.github.wiiznokes.gitnote.ui.model.SortOrder
 import io.github.wiiznokes.gitnote.ui.screen.app.DrawerFolderModel
@@ -92,7 +99,7 @@ interface RepoDatabaseDao {
 
                         notes.add(note)
                         if (notes.size >= 1000) {
-                            insertNotes(notes)
+                            insertNotesIndexed(notes)
                             notes.clear()
                         }
                         //Log.d(TAG, "add note: $note")
@@ -124,7 +131,7 @@ interface RepoDatabaseDao {
             }
         }
 
-        insertNotes(notes)
+        insertNotesIndexed(notes)
         insertFolders(folders)
     }
 
@@ -256,6 +263,114 @@ interface RepoDatabaseDao {
     }
 
 
+    /**
+     * Notes carrying [tag] (or a nested tag below it, `tag/child`), across
+     * the whole repository: tags are global, unlike the folder browser.
+     * A non-empty [query] additionally filters through the FTS index.
+     */
+    fun gridNotesByTag(
+        tag: String,
+        sortOrder: SortOrder,
+        query: String,
+    ): PagingSource<Int, GridNote> {
+        val (sortColumn, order) = when (sortOrder) {
+            SortOrder.AZ -> "Notes.fileName" to "ASC"
+            SortOrder.ZA -> "Notes.fileName" to "DESC"
+            SortOrder.MostRecent -> "Notes.lastModifiedTimeMillis" to "DESC"
+            SortOrder.Oldest -> "Notes.lastModifiedTimeMillis" to "ASC"
+        }
+
+        val tagCondition = """
+            EXISTS (
+                SELECT 1 FROM NoteTags
+                WHERE NoteTags.notePath = Notes.relativePath
+                  AND (NoteTags.tag = ? OR NoteTags.tag LIKE ? || '/%')
+            )
+        """.trimIndent()
+
+        return if (query.isEmpty()) {
+            val sql = """
+                SELECT Notes.*,
+                       CASE
+                           WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
+                           ELSE 0
+                       END AS isUnique
+                FROM Notes
+                WHERE $tagCondition
+                ORDER BY $sortColumn $order
+            """.trimIndent()
+            gridNotesRaw(SimpleSQLiteQuery(sql, arrayOf(tag, tag)))
+        } else {
+            val sql = """
+                SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score,
+                       CASE
+                           WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
+                           ELSE 0
+                       END AS isUnique
+                FROM Notes
+                JOIN NotesFts ON NotesFts.rowid = Notes.rowid
+                WHERE $tagCondition
+                  AND NotesFts MATCH ?
+                ORDER BY score DESC, $sortColumn $order
+            """.trimIndent()
+            gridNotesRaw(
+                SimpleSQLiteQuery(sql, arrayOf(tag, tag, "\"${query.replace("\"", "\"\"")}\" *"))
+            )
+        }
+    }
+
+    data class TagCount(
+        val tag: String,
+        val noteCount: Int,
+    )
+
+    /** Every indexed tag with its note count, for the drawer. */
+    @Query(
+        """
+        SELECT tag, COUNT(DISTINCT notePath) AS noteCount
+        FROM NoteTags
+        GROUP BY tag
+        ORDER BY tag ASC
+        """
+    )
+    fun tagCounts(): Flow<List<TagCount>>
+
+    /** Note paths with this lowercase name key (wikilink candidates). */
+    @Query("SELECT relativePath FROM Notes WHERE nameLower = :nameLower")
+    suspend fun notePathsByNameLower(nameLower: String): List<String>
+
+    data class NoteNameSuggestion(
+        val relativePath: String,
+        val fileName: String,
+    )
+
+    /** Wikilink autocomplete: name/path contains [query], best names first. */
+    @Query(
+        """
+        SELECT relativePath, fileName FROM Notes
+        WHERE nameLower LIKE '%' || :query || '%'
+           OR lower(relativePath) LIKE '%' || :query || '%'
+        ORDER BY
+            CASE WHEN nameLower LIKE :query || '%' THEN 0 ELSE 1 END,
+            length(relativePath) ASC,
+            relativePath ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchNotesByName(
+        query: String,
+        limit: Int = 8,
+    ): List<NoteNameSuggestion>
+
+    /** Outgoing links that may point at a note with this name/path key. */
+    @Query(
+        """
+        SELECT * FROM NoteLinks
+        WHERE targetName = :nameKey OR targetHint = :pathKey
+        """
+    )
+    suspend fun linksTargeting(nameKey: String, pathKey: String): List<NoteLink>
+
     @RawQuery(observedEntities = [Note::class, NoteFolder::class])
     fun gridDrawerFoldersRaw(query: SupportSQLiteQuery): Flow<List<DrawerFolderModel>>
 
@@ -352,8 +467,12 @@ interface RepoDatabaseDao {
     /**
      * Delete all notes inside the note folder, and the note folder
      */
+    @Transaction
     suspend fun deleteNoteFolder(noteFolder: NoteFolder) {
-        internalDeleteNotesIn(noteFolder.relativePath + '/')
+        val prefix = noteFolder.relativePath + '/'
+        internalDeleteTagsIn(prefix)
+        internalDeleteLinksIn(prefix)
+        internalDeleteNotesIn(prefix)
         internalDeleteNoteFolder(noteFolder)
     }
 
@@ -363,6 +482,12 @@ interface RepoDatabaseDao {
      */
     @Query("DELETE FROM Notes WHERE relativePath LIKE :relativePath || '%'")
     suspend fun internalDeleteNotesIn(relativePath: String)
+
+    @Query("DELETE FROM NoteTags WHERE notePath LIKE :relativePath || '%'")
+    suspend fun internalDeleteTagsIn(relativePath: String)
+
+    @Query("DELETE FROM NoteLinks WHERE sourcePath LIKE :relativePath || '%'")
+    suspend fun internalDeleteLinksIn(relativePath: String)
 
     /**
      * Private
@@ -381,6 +506,59 @@ interface RepoDatabaseDao {
 
     @Delete
     suspend fun removeNote(note: Note)
+
+    /* ------------------------------------------------------------------ */
+    /*  derived link/tag index                                             */
+    /* ------------------------------------------------------------------ */
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNoteTags(tags: List<NoteTag>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNoteLinks(links: List<NoteLink>)
+
+    @Query("DELETE FROM NoteTags WHERE notePath IN (:notePaths)")
+    suspend fun deleteTagsOfNotes(notePaths: List<String>)
+
+    @Query("DELETE FROM NoteLinks WHERE sourcePath IN (:notePaths)")
+    suspend fun deleteLinksOfNotes(notePaths: List<String>)
+
+    /**
+     * Insert/update notes together with their derived rows (tags, outgoing
+     * links, first image) in one transaction, so the index can never show
+     * links/tags of a previous version of a note.
+     */
+    @Transaction
+    suspend fun upsertNotesIndexed(notes: List<Note>) {
+        if (notes.isEmpty()) return
+        val prepared = notes.map { it.withDerivedIndex() }
+        upsertNotes(prepared)
+        val paths = prepared.map { it.relativePath }
+        // sqlite variable limit: chunk the IN lists like the batches above
+        paths.chunked(400).forEach { chunk ->
+            deleteTagsOfNotes(chunk)
+            deleteLinksOfNotes(chunk)
+        }
+        val tags = prepared.flatMap { note ->
+            derivedTags(note).map { NoteTag(note.relativePath, it) }
+        }
+        if (tags.isNotEmpty()) insertNoteTags(tags)
+        val links = prepared.flatMap { derivedLinks(it) }
+        if (links.isNotEmpty()) insertNoteLinks(links)
+    }
+
+    @Transaction
+    suspend fun insertNotesIndexed(notes: List<Note>) = upsertNotesIndexed(notes)
+
+    @Transaction
+    suspend fun insertNoteIndexed(note: Note) = upsertNotesIndexed(listOf(note))
+
+    @Transaction
+    suspend fun removeNoteIndexed(note: Note) {
+        deleteTagsOfNotes(listOf(note.relativePath))
+        deleteLinksOfNotes(listOf(note.relativePath))
+        removeNote(note)
+    }
 
     /**
      * Lightweight projection used by the incremental indexer: it only needs to
@@ -445,13 +623,17 @@ interface RepoDatabaseDao {
         deletedFolderPaths: List<String>,
     ) {
         if (upsertedNotes.isNotEmpty()) {
-            upsertNotes(upsertedNotes)
+            upsertNotesIndexed(upsertedNotes)
         }
         if (insertedFolders.isNotEmpty()) {
             insertFolders(insertedFolders)
         }
         if (deletedNotePaths.isNotEmpty()) {
-            deleteNotesByPaths(deletedNotePaths)
+            deletedNotePaths.chunked(400).forEach { chunk ->
+                deleteTagsOfNotes(chunk)
+                deleteLinksOfNotes(chunk)
+                deleteNotesByPaths(chunk)
+            }
         }
         if (deletedFolderPaths.isNotEmpty()) {
             deleteFoldersByPaths(deletedFolderPaths)
@@ -464,11 +646,76 @@ interface RepoDatabaseDao {
     @Query("DELETE  FROM Notes")
     suspend fun removeAllNote()
 
+    @Query("DELETE FROM NoteTags")
+    suspend fun removeAllNoteTags()
+
+    @Query("DELETE FROM NoteLinks")
+    suspend fun removeAllNoteLinks()
+
+    @Transaction
     suspend fun clearDatabase() {
+        removeAllNoteTags()
+        removeAllNoteLinks()
         removeAllNoteFolder()
         removeAllNote()
-
     }
+}
+
+/** Only markdown notes carry wikilinks/tags; code files must not be scanned. */
+private fun Note.isMarkdownForIndex(): Boolean {
+    val extension = relativePath.substringAfterLast('.', missingDelimiterValue = "")
+    return extension.equals("md", ignoreCase = true) ||
+        extension.equals("markdown", ignoreCase = true)
+}
+
+private fun Note.withDerivedIndex(): Note = copy(
+    nameLower = noteNameKey(relativePath),
+    firstImagePath = if (isMarkdownForIndex()) {
+        firstImagePath(relativePath, content).orEmpty()
+    } else {
+        ""
+    },
+)
+
+private fun derivedTags(note: Note): Set<String> =
+    if (note.isMarkdownForIndex()) parseTags(note.content) else emptySet()
+
+private fun derivedLinks(note: Note): List<NoteLink> {
+    if (!note.isMarkdownForIndex()) return emptyList()
+    val links = mutableListOf<NoteLink>()
+    for (link in parseWikiLinks(note.content)) {
+        if (link.embed) continue
+        if (link.target.isEmpty()) continue
+        links.add(
+            NoteLink(
+                sourcePath = note.relativePath,
+                rawTarget = link.target,
+                targetName = link.targetNameKey,
+                targetHint = link.targetHintKey,
+            )
+        )
+    }
+    // relative markdown links to other notes count for backlinks too
+    for (reference in parseMarkdownReferences(note.content)) {
+        if (reference.isImage) continue
+        val resolved = resolveRelativeDestination(note.relativePath, reference.destination)
+            ?: continue
+        val extension = resolved.substringAfterLast('.', missingDelimiterValue = "")
+        if (!extension.equals("md", ignoreCase = true) &&
+            !extension.equals("markdown", ignoreCase = true)
+        ) {
+            continue
+        }
+        links.add(
+            NoteLink(
+                sourcePath = note.relativePath,
+                rawTarget = resolved,
+                targetName = noteNameKey(resolved),
+                targetHint = notePathKey(resolved),
+            )
+        )
+    }
+    return links.distinctBy { it.rawTarget }
 }
 
 object Rank : SQLiteDatabase.Function {

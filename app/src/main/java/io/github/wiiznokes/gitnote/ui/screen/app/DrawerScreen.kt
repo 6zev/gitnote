@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.room.Embedded
 import io.github.wiiznokes.gitnote.R
 import io.github.wiiznokes.gitnote.data.room.NoteFolder
+import io.github.wiiznokes.gitnote.data.room.RepoDatabaseDao
 import io.github.wiiznokes.gitnote.ui.component.CustomDropDown
 import io.github.wiiznokes.gitnote.ui.component.CustomDropDownModel
 import io.github.wiiznokes.gitnote.ui.component.GetStringDialog
@@ -80,6 +81,9 @@ fun DrawerScreen(
     openFolder: (String) -> Unit,
     deleteFolder: (NoteFolder) -> Unit,
     createNoteFolder: (relativeParentPath: String, name: String) -> Boolean,
+    tags: List<RepoDatabaseDao.TagCount> = emptyList(),
+    selectedTag: String? = null,
+    onTagClick: (String?) -> Unit = {},
 ) {
 
 
@@ -218,6 +222,55 @@ fun DrawerScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            if (tags.isNotEmpty()) {
+                item(key = "tags-header", contentType = "header") {
+                    Text(
+                        text = stringResource(R.string.tags),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(
+                            horizontal = LocalSpaces.current.smallPadding,
+                            vertical = 12.dp,
+                        ),
+                    )
+                }
+
+                items(
+                    tags,
+                    key = { "tag:${it.tag}" },
+                    contentType = { "tag" },
+                ) { tagCount ->
+                    val selected = tagCount.tag == selectedTag
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                // tapping the active tag clears the filter;
+                                // either way the drawer closes (unlike folder
+                                // browsing, a tag is a final destination)
+                                onTagClick(if (selected) null else tagCount.tag)
+                                scope.launch { drawerState.close() }
+                            }
+                            .padding(LocalSpaces.current.smallPadding),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "#${tagCount.tag}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(text = tagCount.noteCount.toString())
                     }
                 }
             }

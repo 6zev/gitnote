@@ -9,9 +9,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -35,6 +37,8 @@ import dev.olshevski.navigation.reimagined.popAll
 import dev.olshevski.navigation.reimagined.popUpTo
 import dev.olshevski.navigation.reimagined.rememberNavController
 import io.github.wiiznokes.gitnote.manager.APP_LOCK_TIMEOUT_MS
+import io.github.wiiznokes.gitnote.manager.AttachmentImporter
+import io.github.wiiznokes.gitnote.manager.LARGE_ATTACHMENT_BYTES
 import io.github.wiiznokes.gitnote.manager.PendingCapture
 import io.github.wiiznokes.gitnote.manager.PendingCaptureType
 import io.github.wiiznokes.gitnote.manager.dailyNoteName
@@ -77,6 +81,14 @@ class MainActivity : FragmentActivity() {
     private var nextExternalActionId = 1L
     private var initialIntentHandled = false
 
+    /**
+     * A shared-files capture whose total size is above the warning
+     * threshold: the files are already copied to staging, but nothing is
+     * queued (or written to the repo) until the user confirms, because a
+     * big file permanently inflates the git history.
+     */
+    private var largeShareCapture by mutableStateOf<PendingCapture?>(null)
+
     private fun requestExternalAction(action: ExternalAction) {
         externalActionRequest = ExternalActionRequest(nextExternalActionId++, action)
     }
@@ -112,6 +124,55 @@ class MainActivity : FragmentActivity() {
                     )
                     withContext(Dispatchers.Main) {
                         requestExternalAction(ExternalAction.ProcessPending)
+                    }
+                }
+            }
+            is ExternalAction.ShareFiles -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    // copy the bytes out of the content URIs right away:
+                    // the read grant of a share intent is temporary
+                    val captureId = java.util.UUID.randomUUID().toString()
+                    val (staged, skipped) = AttachmentImporter.stageSharedFiles(
+                        context = this@MainActivity,
+                        captureId = captureId,
+                        uris = action.uris,
+                    )
+                    if (skipped.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            MyApp.appModule.uiHelper.makeToast(
+                                getString(
+                                    R.string.attachment_skipped,
+                                    skipped.joinToString(", "),
+                                )
+                            )
+                        }
+                    }
+                    if (staged.isEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            MyApp.appModule.uiHelper.makeToast(
+                                getString(R.string.share_unsupported)
+                            )
+                        }
+                        return@launch
+                    }
+                    val capture = PendingCapture(
+                        id = captureId,
+                        type = PendingCaptureType.ShareFiles,
+                        subject = action.subject.orEmpty(),
+                        text = action.text,
+                        date = "",
+                        createdAtMillis = System.currentTimeMillis(),
+                        attachments = staged,
+                    )
+                    if (staged.sumOf { it.sizeBytes } > LARGE_ATTACHMENT_BYTES) {
+                        withContext(Dispatchers.Main) {
+                            largeShareCapture = capture
+                        }
+                    } else {
+                        MyApp.appModule.storageManager.enqueuePendingCapture(capture)
+                        withContext(Dispatchers.Main) {
+                            requestExternalAction(ExternalAction.ProcessPending)
+                        }
                     }
                 }
             }
@@ -328,6 +389,57 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                     }
+                }
+
+                val pendingLargeShare = largeShareCapture
+                if (!locked && pendingLargeShare != null) {
+                    val totalMb = pendingLargeShare.attachments
+                        .sumOf { it.sizeBytes } / (1024 * 1024)
+                    AlertDialog(
+                        onDismissRequest = {
+                            // keep the staged files and the question: only
+                            // the explicit buttons decide
+                        },
+                        title = { Text(stringResource(R.string.large_attachment_title)) },
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.large_attachment_message,
+                                    pendingLargeShare.attachments.size,
+                                    totalMb,
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                largeShareCapture = null
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    MyApp.appModule.storageManager
+                                        .enqueuePendingCapture(pendingLargeShare)
+                                    withContext(Dispatchers.Main) {
+                                        requestExternalAction(
+                                            ExternalAction.ProcessPending
+                                        )
+                                    }
+                                }
+                            }) {
+                                Text(stringResource(R.string.add_anyway))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                largeShareCapture = null
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    java.io.File(
+                                        AttachmentImporter.stagingRoot(this@MainActivity),
+                                        pendingLargeShare.id,
+                                    ).deleteRecursively()
+                                }
+                            }) {
+                                Text(stringResource(R.string.cancel))
+                            }
+                        },
+                    )
                 }
 
                 if (locked) {

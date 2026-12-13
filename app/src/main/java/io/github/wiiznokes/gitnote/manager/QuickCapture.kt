@@ -181,14 +181,29 @@ fun renderDailyTemplate(template: String, date: LocalDate): String {
 /*  pending captures                                                       */
 /* ---------------------------------------------------------------------- */
 
-enum class PendingCaptureType { Share, Daily }
+enum class PendingCaptureType { Share, Daily, ShareFiles }
+
+/**
+ * One file shared into the app, already copied out of its content URI into
+ * the app-private staging area (`filesDir/pending-attachments/<id>/...`):
+ * the read grant of a share intent does not survive a reboot, so the bytes
+ * must be copied immediately and only the staging path is persisted.
+ */
+data class PendingAttachment(
+    /** Path relative to the staging root, e.g. `<captureId>/photo.jpg`. */
+    val stagingPath: String,
+    val displayName: String,
+    val mimeType: String?,
+    val sizeBytes: Long,
+)
 
 /**
  * A share / daily-note request that could not be turned into a note yet
  * (repository not set up, or a merge conflict is waiting). It is persisted
  * so the shared content is never lost, and replayed once the app can write
  * notes again. [date] is the requested day for daily notes (yyyy-MM-dd),
- * empty for shares.
+ * empty for shares. [attachments] is only used by
+ * [PendingCaptureType.ShareFiles].
  */
 data class PendingCapture(
     val id: String,
@@ -197,12 +212,18 @@ data class PendingCapture(
     val text: String,
     val date: String,
     val createdAtMillis: Long,
+    val attachments: List<PendingAttachment> = emptyList(),
 )
 
 /**
  * Serialize pending captures as one base64 field per column, one capture per
  * line. Base64 keeps arbitrary shared text (newlines, tabs, unicode) intact
  * without pulling a JSON dependency into the pure logic.
+ *
+ * The 7th field (attachments, itself a base64 blob of tab-separated
+ * base64 fields, one attachment per line) was added for shared files:
+ * decoding still accepts the legacy 6-field lines so a queue written by an
+ * older version is never dropped on upgrade.
  */
 fun encodePendingCaptures(captures: List<PendingCapture>): String {
     val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -210,6 +231,14 @@ fun encodePendingCaptures(captures: List<PendingCapture>): String {
         encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
 
     return captures.joinToString("\n") { capture ->
+        val attachments = capture.attachments.joinToString("\n") { attachment ->
+            listOf(
+                enc(attachment.stagingPath),
+                enc(attachment.displayName),
+                enc(attachment.mimeType.orEmpty()),
+                attachment.sizeBytes.toString(),
+            ).joinToString("\t")
+        }
         listOf(
             enc(capture.id),
             capture.type.name,
@@ -217,6 +246,7 @@ fun encodePendingCaptures(captures: List<PendingCapture>): String {
             enc(capture.text),
             enc(capture.date),
             capture.createdAtMillis.toString(),
+            enc(attachments),
         ).joinToString("\t")
     }
 }
@@ -230,9 +260,29 @@ fun decodePendingCaptures(encoded: String): List<PendingCapture> {
         null
     }
 
+    fun decodeAttachments(field: String?): List<PendingAttachment>? {
+        if (field == null) return emptyList()
+        val blob = dec(field) ?: return null
+        if (blob.isEmpty()) return emptyList()
+        val attachments = mutableListOf<PendingAttachment>()
+        for (line in blob.lineSequence()) {
+            val parts = line.split('\t')
+            if (parts.size != 4) return null
+            attachments.add(
+                PendingAttachment(
+                    stagingPath = dec(parts[0]) ?: return null,
+                    displayName = dec(parts[1]) ?: return null,
+                    mimeType = dec(parts[2])?.takeIf { it.isNotEmpty() },
+                    sizeBytes = parts[3].toLongOrNull() ?: return null,
+                )
+            )
+        }
+        return attachments
+    }
+
     return encoded.lineSequence().mapNotNull { line ->
         val fields = line.split('\t')
-        if (fields.size != 6) return@mapNotNull null
+        if (fields.size != 6 && fields.size != 7) return@mapNotNull null
         val type = PendingCaptureType.entries.firstOrNull { it.name == fields[1] }
             ?: return@mapNotNull null
         PendingCapture(
@@ -242,6 +292,8 @@ fun decodePendingCaptures(encoded: String): List<PendingCapture> {
             text = dec(fields[3]) ?: return@mapNotNull null,
             date = dec(fields[4]) ?: return@mapNotNull null,
             createdAtMillis = fields[5].toLongOrNull() ?: return@mapNotNull null,
+            attachments = decodeAttachments(fields.getOrNull(6))
+                ?: return@mapNotNull null,
         )
     }.toList()
 }

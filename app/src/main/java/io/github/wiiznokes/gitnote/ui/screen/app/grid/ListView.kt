@@ -33,7 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
+import androidx.compose.foundation.layout.size
 import io.github.wiiznokes.gitnote.data.room.Note
+import io.github.wiiznokes.gitnote.ui.component.AttachmentThumbnail
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import java.text.DateFormat
 import java.util.Date
@@ -41,6 +43,9 @@ import java.util.Date
 @Composable
 internal fun NoteListView(
     gridNotes: LazyPagingItems<GridNote>,
+    selectedTag: String?,
+    onClearTag: () -> Unit,
+    repoPath: String,
     listState: LazyListState,
     modifier: Modifier = Modifier,
     selectionActive: Boolean,
@@ -57,6 +62,12 @@ internal fun NoteListView(
     ) {
         item {
             Spacer(modifier = Modifier.height(topSpacerHeight))
+        }
+
+        if (selectedTag != null) {
+            item(key = "tag-filter") {
+                TagFilterChip(selectedTag, onClearTag)
+            }
         }
 
         items(
@@ -86,6 +97,8 @@ internal fun NoteListView(
                 gridNote = gridNote,
                 title = title,
                 formattedDate = formattedDate,
+                repoPath = repoPath,
+                firstImagePath = gridNote.note.firstImagePath,
                 selectionActive = selectionActive,
                 onNoteClick = onNoteClick,
                 onDeleteNote = onDeleteNote,
@@ -105,6 +118,8 @@ private fun NoteListRow(
     gridNote: GridNote,
     title: String,
     formattedDate: String,
+    repoPath: String,
+    firstImagePath: String,
     selectionActive: Boolean,
     onNoteClick: (GridNote) -> Unit,
     onDeleteNote: (Note) -> Unit,
@@ -153,11 +168,19 @@ private fun NoteListRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Description,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
+                if (firstImagePath.isNotEmpty()) {
+                    AttachmentThumbnail(
+                        repoPath = repoPath,
+                        relativePath = firstImagePath,
+                        modifier = Modifier.size(48.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
 
                 Column(
                     verticalArrangement = Arrangement.Center

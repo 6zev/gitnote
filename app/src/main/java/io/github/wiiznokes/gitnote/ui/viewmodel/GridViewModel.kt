@@ -16,6 +16,8 @@ import io.github.wiiznokes.gitnote.data.room.NoteFolder
 import io.github.wiiznokes.gitnote.data.room.RepoDatabase
 import io.github.wiiznokes.gitnote.helper.NameValidation
 import io.github.wiiznokes.gitnote.manager.StorageManager
+import io.github.wiiznokes.gitnote.manager.normalizeTag
+import io.github.wiiznokes.gitnote.manager.tagFromSearchQuery
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,19 @@ class GridViewModel : ViewModel() {
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query
+
+    /** Tag filter from the drawer / a tapped tag; null = no tag filter. */
+    private val _selectedTag = MutableStateFlow<String?>(null)
+    val selectedTag: StateFlow<String?> = _selectedTag.asStateFlow()
+
+    fun setTagFilter(tag: String?) {
+        _selectedTag.value = tag?.let { normalizeTag(it) }?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Every indexed tag with its note count, for the drawer. */
+    val tagCounts = dao.tagCounts().stateIn(
+        CoroutineScope(Dispatchers.IO), SharingStarted.WhileSubscribed(5000), emptyList()
+    )
 
     val syncState = storageManager.syncState
 
@@ -116,6 +131,9 @@ class GridViewModel : ViewModel() {
     }
 
     fun openFolder(relativePath: String) {
+        // browsing folders and filtering by tag are two different views:
+        // picking a folder leaves the tag view
+        _selectedTag.value = null
         viewModelScope.launch {
             _currentNoteFolderRelativePath.emit(relativePath)
             prefs.lastOpenedFolder.update(relativePath)
@@ -216,15 +234,30 @@ class GridViewModel : ViewModel() {
         .debounce { if (it.isEmpty()) Duration.ZERO else 250.milliseconds }
         .distinctUntilChanged()
 
+    private data class GridParams(
+        val folder: String,
+        val sortOrder: io.github.wiiznokes.gitnote.ui.model.SortOrder,
+        val query: String,
+        val tag: String?,
+    )
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val gridNotes = combine(
         currentNoteFolderRelativePath,
         prefs.sortOrder.getFlow(),
         debouncedQuery,
-    ) { currentNoteFolderRelativePath, sortOrder, query ->
-        Triple(currentNoteFolderRelativePath, sortOrder, query)
-    }.flatMapLatest { triple ->
-        val (currentNoteFolderRelativePath, sortOrder, query) = triple
+        selectedTag,
+    ) { folder, sortOrder, query, tag ->
+        GridParams(folder, sortOrder, query, tag)
+    }.flatMapLatest { params ->
+        // typing `#tag` in the search box filters by that tag too
+        val searchTag = tagFromSearchQuery(params.query)
+        val effectiveTag = params.tag ?: searchTag
+        val effectiveQuery = if (searchTag != null && params.tag == null) {
+            ""
+        } else {
+            params.query
+        }
 
         Pager(
             // bounded: the default initialLoadSize (150) and unbounded
@@ -236,10 +269,21 @@ class GridViewModel : ViewModel() {
                 maxSize = 300,
             ),
             pagingSourceFactory = {
-                if (query.isEmpty()) {
-                    dao.gridNotes(currentNoteFolderRelativePath, sortOrder)
-                } else {
-                    dao.gridNotesWithQuery(currentNoteFolderRelativePath, sortOrder, query)
+                when {
+                    effectiveTag != null -> dao.gridNotesByTag(
+                        effectiveTag,
+                        params.sortOrder,
+                        effectiveQuery,
+                    )
+                    effectiveQuery.isEmpty() -> dao.gridNotes(
+                        params.folder,
+                        params.sortOrder,
+                    )
+                    else -> dao.gridNotesWithQuery(
+                        params.folder,
+                        params.sortOrder,
+                        effectiveQuery,
+                    )
                 }
             }
         ).flow.cachedIn(viewModelScope)

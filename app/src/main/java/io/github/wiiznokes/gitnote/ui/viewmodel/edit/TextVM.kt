@@ -306,6 +306,33 @@ open class TextVM() : ViewModel() {
     }
 
 
+    /** Insert [text] at the cursor (replacing the selection), undoable. */
+    fun insertAtCursor(text: String) {
+        val current = _content.value
+        val start = current.selection.min
+        val end = current.selection.max
+        val newText = current.text.replaceRange(start, end, text)
+        onValueChange(
+            TextFieldValue(
+                text = newText,
+                selection = TextRange(start + text.length),
+            )
+        )
+    }
+
+    /** Replace [start]..[end] with [text], cursor after it, undoable. */
+    fun replaceRange(start: Int, end: Int, text: String) {
+        val current = _content.value
+        val safeStart = start.coerceIn(0, current.text.length)
+        val safeEnd = end.coerceIn(safeStart, current.text.length)
+        onValueChange(
+            TextFieldValue(
+                text = current.text.replaceRange(safeStart, safeEnd, text),
+                selection = TextRange(safeStart + text.length),
+            )
+        )
+    }
+
     fun undo() {
         val historyManager = historyManager.value
         _historyManager.value = History(

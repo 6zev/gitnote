@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
@@ -28,6 +30,8 @@ import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
@@ -75,6 +79,8 @@ import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import io.github.wiiznokes.gitnote.ui.model.NoteViewType
+import io.github.wiiznokes.gitnote.manager.preprocessForGrid
+import io.github.wiiznokes.gitnote.ui.component.AttachmentThumbnail
 import io.github.wiiznokes.gitnote.ui.model.notePreviewContent
 import io.github.wiiznokes.gitnote.ui.screen.app.DrawerScreen
 import io.github.wiiznokes.gitnote.ui.viewmodel.GridViewModel
@@ -90,6 +96,8 @@ internal val topSpacerHeight = topBarHeight + 40.dp + 15.dp
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun GridScreen(
+    tagFilterRequest: String? = null,
+    onTagFilterConsumed: () -> Unit = {},
     onSettingsClick: () -> Unit,
     onEditClick: (Note, EditType) -> Unit,
     onOpenHistory: (String) -> Unit,
@@ -99,6 +107,13 @@ fun GridScreen(
 ) {
 
     val vm: GridViewModel = viewModel()
+
+    LaunchedEffect(tagFilterRequest) {
+        if (tagFilterRequest != null) {
+            vm.setTagFilter(tagFilterRequest)
+            onTagFilterConsumed()
+        }
+    }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
@@ -111,6 +126,9 @@ fun GridScreen(
                 openFolder = vm::openFolder,
                 deleteFolder = vm::deleteFolder,
                 createNoteFolder = vm::createNoteFolder,
+                tags = vm.tagCounts.collectAsStateWithLifecycle().value,
+                selectedTag = vm.selectedTag.collectAsStateWithLifecycle().value,
+                onTagClick = vm::setTagFilter,
             )
         }
     }) {
@@ -154,6 +172,8 @@ fun GridScreen(
 
             GridView(
                 vm = vm,
+                selectedTag = vm.selectedTag.collectAsStateWithLifecycle().value,
+                onClearTag = { vm.setTagFilter(null) },
                 onEditClick = onEditClick,
                 onOpenHistory = onOpenHistory,
                 selectedNotes = selectedNotes,
@@ -199,6 +219,8 @@ fun GridScreen(
 @Composable
 private fun GridView(
     vm: GridViewModel,
+    selectedTag: String?,
+    onClearTag: () -> Unit,
     nestedScrollConnection: NestedScrollConnection,
     onEditClick: (Note, EditType) -> Unit,
     onOpenHistory: (String) -> Unit,
@@ -260,6 +282,9 @@ private fun GridView(
 
                 GridNotesView(
                     gridNotes = gridNotes,
+                    selectedTag = selectedTag,
+                    onClearTag = onClearTag,
+                    repoPath = remember { vm.prefs.repoPathBlocking() },
                     gridState = gridState,
                     modifier = commonModifier,
                     selectionActive = selectionActive,
@@ -282,6 +307,9 @@ private fun GridView(
 
                 NoteListView(
                     gridNotes = gridNotes,
+                    selectedTag = selectedTag,
+                    onClearTag = onClearTag,
+                    repoPath = remember { vm.prefs.repoPathBlocking() },
                     listState = listState,
                     modifier = commonModifier,
                     selectionActive = selectionActive,
@@ -313,6 +341,9 @@ private fun GridView(
 @Composable
 private fun GridNotesView(
     gridNotes: LazyPagingItems<GridNote>,
+    selectedTag: String?,
+    onClearTag: () -> Unit,
+    repoPath: String,
     gridState: LazyStaggeredGridState,
     modifier: Modifier = Modifier,
     selectionActive: Boolean,
@@ -337,6 +368,12 @@ private fun GridNotesView(
     ) {
         item(span = StaggeredGridItemSpan.FullLine) {
             Spacer(modifier = Modifier.height(topSpacerHeight))
+        }
+
+        if (selectedTag != null) {
+            item(span = StaggeredGridItemSpan.FullLine, key = "tag-filter") {
+                TagFilterChip(selectedTag, onClearTag)
+            }
         }
 
         items(
@@ -370,13 +407,19 @@ private fun GridNotesView(
             // the part that is clipped away anyway. The note object itself
             // keeps its full content for the editor.
             val previewContent = remember(gridNote.note.content, showFullNoteHeight.value) {
-                notePreviewContent(gridNote.note.content, showFullNoteHeight.value)
+                // wikilinks/tags/frontmatter/images are rewritten for the
+                // card: no raw [[syntax]], no broken-image placeholder
+                preprocessForGrid(
+                    notePreviewContent(gridNote.note.content, showFullNoteHeight.value)
+                )
             }
 
             NoteCard(
                 gridNote = gridNote,
                 title = title,
                 previewContent = previewContent,
+                repoPath = repoPath,
+                firstImagePath = gridNote.note.firstImagePath,
                 selectionActive = selectionActive,
                 showFullNoteHeight = showFullNoteHeight.value,
                 onNoteClick = onNoteClick,
@@ -398,6 +441,8 @@ private fun NoteCard(
     gridNote: GridNote,
     title: String,
     previewContent: String,
+    repoPath: String,
+    firstImagePath: String,
     selectionActive: Boolean,
     showFullNoteHeight: Boolean,
     onNoteClick: (GridNote) -> Unit,
@@ -470,12 +515,20 @@ private fun NoteCard(
             ) {
                 Text(
                     text = title,
-                    modifier = Modifier.padding(bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                     color = MaterialTheme.colorScheme.tertiary
                 )
+
+                if (firstImagePath.isNotEmpty()) {
+                    AttachmentThumbnail(
+                        repoPath = repoPath,
+                        relativePath = firstImagePath,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    )
+                }
 
                 if (gridNote.note.fileExtension() is FileExtension.Md) {
 
@@ -592,4 +645,22 @@ private fun rememberNestedScrollConnection(
 
         }
     }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun TagFilterChip(tag: String, onClear: () -> Unit) {
+    androidx.compose.material3.FilterChip(
+        selected = true,
+        onClick = onClear,
+        label = { Text(text = "#$tag") },
+        trailingIcon = {
+            androidx.compose.material3.Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "clear tag filter",
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+    )
 }
