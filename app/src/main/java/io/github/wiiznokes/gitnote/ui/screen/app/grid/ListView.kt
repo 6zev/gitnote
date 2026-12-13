@@ -172,6 +172,7 @@ private fun NoteListRow(
                     AttachmentThumbnail(
                         repoPath = repoPath,
                         relativePath = firstImagePath,
+                        lastModifiedTimeMillis = gridNote.note.lastModifiedTimeMillis,
                         modifier = Modifier.size(48.dp),
                     )
                 } else {

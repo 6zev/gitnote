@@ -74,6 +74,11 @@ data class NoteFolder(
         Index(value = ["parentPath", "fileName"]),
         Index(value = ["parentPath", "lastModifiedTimeMillis"]),
         Index(value = ["nameLower"]),
+        // grid ordering + the duplicate-name check: without these every
+        // page load sorted/scanned the whole matching set, which is what
+        // made fast scrolling stutter once the repository grew
+        Index(value = ["fileName"]),
+        Index(value = ["lastModifiedTimeMillis"]),
     ],
 )
 @Parcelize

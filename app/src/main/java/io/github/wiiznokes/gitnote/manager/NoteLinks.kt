@@ -158,17 +158,27 @@ fun unresolvedWikiNotePath(target: String, sourcePath: String, extension: String
  */
 fun wikiQueryAtCursor(text: String, cursor: Int): Pair<Int, String>? {
     if (cursor < 2 || cursor > text.length) return null
-    val before = text.substring(0, cursor)
-    val open = before.lastIndexOf("[[")
-    if (open < 0) return null
-    val query = before.substring(open + 2)
-    if (query.contains("]]") || query.contains('\n') ||
-        query.contains('[') || query.contains(']')
-    ) {
-        return null
+
+    // Scan backwards from the caret instead of copying everything before
+    // it: this runs on every caret move, and on a long note the copy was
+    // O(note size) per move. A query cannot contain a newline or a
+    // bracket, so the first such character decides.
+    val limit = maxOf(0, cursor - 1024)
+    var i = cursor - 1
+    while (i >= limit) {
+        when (text[i]) {
+            '\n', ']' -> return null
+            '[' -> {
+                // the second bracket of the opening `[[`
+                if (i > 0 && text[i - 1] == '[') {
+                    return (i - 1) to text.substring(i + 1, cursor)
+                }
+                return null
+            }
+        }
+        i--
     }
-    // a single [ before [[ is an embed being typed, still autocomplete
-    return open to query
+    return null
 }
 
 /* ---------------------------------------------------------------------- */

@@ -36,6 +36,15 @@ private const val TAG = "Dao"
 /** Notes bigger than this are not indexed at all. */
 internal const val LIMIT_FILE_SIZE_DB = 2L * 1024 * 1024
 
+/**
+ * How much note content a grid/list page carries. Cards render at most
+ * ~900 chars (see NOTE_PREVIEW_MAX_CHARS); the margin covers frontmatter
+ * and link syntax that preprocessing strips. Loading the full content of
+ * every note in the page (notes can be 2 MB) made fast scrolling allocate
+ * megabytes per page. The editor fetches the full note when one is opened.
+ */
+internal const val GRID_NOTE_PREVIEW_CHARS = 1201
+
 @Dao
 interface RepoDatabaseDao {
 
@@ -176,15 +185,9 @@ interface RepoDatabaseDao {
     fun gridNotes(
         currentNoteFolderRelativePath: String,
         sortOrder: SortOrder,
+        previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
     ): PagingSource<Int, GridNote> {
-
-        val (sortColumn, order) = when (sortOrder) {
-            SortOrder.AZ -> "fileName" to "ASC"
-            SortOrder.ZA -> "fileName" to "DESC"
-            SortOrder.MostRecent -> "lastModifiedTimeMillis" to "DESC"
-            SortOrder.Oldest -> "lastModifiedTimeMillis" to "ASC"
-        }
-
+        val (columns, args) = gridNoteColumns(previewLimit)
         val sql = """
             WITH RECURSIVE descendant_folders(folderPath) AS (
                 SELECT ?
@@ -193,17 +196,16 @@ interface RepoDatabaseDao {
                 FROM NoteFolders AS f
                 JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
             )
-            SELECT *,
-                   CASE 
-                       WHEN COUNT(*) OVER (PARTITION BY fileName) = 1 THEN 1
-                       ELSE 0
-                   END AS isUnique
+            SELECT $columns
             FROM Notes
-            WHERE parentPath IN (SELECT folderPath FROM descendant_folders)
-            ORDER BY $sortColumn $order
+            WHERE Notes.parentPath IN (SELECT folderPath FROM descendant_folders)
+            ORDER BY ${gridSortColumn(sortOrder)}
         """.trimIndent()
 
-        val query = SimpleSQLiteQuery(sql, arrayOf(currentNoteFolderRelativePath))
+        val query = SimpleSQLiteQuery(
+            sql,
+            (listOf<Any>(currentNoteFolderRelativePath) + args).toTypedArray(),
+        )
         return this.gridNotesRaw(query)
     }
 
@@ -211,14 +213,8 @@ interface RepoDatabaseDao {
         currentNoteFolderRelativePath: String,
         sortOrder: SortOrder,
         query: String,
+        previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
     ): PagingSource<Int, GridNote> {
-
-        val (sortColumn, order) = when (sortOrder) {
-            SortOrder.AZ -> "fileName" to "ASC"
-            SortOrder.ZA -> "fileName" to "DESC"
-            SortOrder.MostRecent -> "lastModifiedTimeMillis" to "DESC"
-            SortOrder.Oldest -> "lastModifiedTimeMillis" to "ASC"
-        }
 
         fun ftsEscape(query: String): String {
 
@@ -234,6 +230,7 @@ interface RepoDatabaseDao {
             }
         }
 
+        val (columns, args) = gridNoteColumns(previewLimit)
         val sql = """
             WITH RECURSIVE descendant_folders(folderPath) AS (
                 SELECT ?
@@ -242,23 +239,20 @@ interface RepoDatabaseDao {
                 FROM NoteFolders AS f
                 JOIN descendant_folders AS d ON parentPath(f.relativePath) = d.folderPath
             )
-            SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score,
-                   CASE 
-                       WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
-                       ELSE 0
-                   END AS isUnique
+            SELECT $columns, rank(matchinfo(NotesFts, 'pcx')) AS score
             FROM Notes
             JOIN NotesFts ON NotesFts.rowid = Notes.rowid
             WHERE
                 Notes.parentPath IN (SELECT folderPath FROM descendant_folders)
                 AND
-                NotesFts MATCH :query
-            ORDER BY score DESC, $sortColumn $order
+                NotesFts MATCH ?
+            ORDER BY score DESC, ${gridSortColumn(sortOrder)}
         """.trimIndent()
 
-        val query = SimpleSQLiteQuery(sql, arrayOf(currentNoteFolderRelativePath, ftsEscape(query)))
-
-
+        val query = SimpleSQLiteQuery(
+            sql,
+            (listOf<Any>(currentNoteFolderRelativePath) + args + ftsEscape(query)).toTypedArray(),
+        )
         return this.gridNotesRaw(query)
     }
 
@@ -272,14 +266,8 @@ interface RepoDatabaseDao {
         tag: String,
         sortOrder: SortOrder,
         query: String,
+        previewLimit: Int? = GRID_NOTE_PREVIEW_CHARS,
     ): PagingSource<Int, GridNote> {
-        val (sortColumn, order) = when (sortOrder) {
-            SortOrder.AZ -> "Notes.fileName" to "ASC"
-            SortOrder.ZA -> "Notes.fileName" to "DESC"
-            SortOrder.MostRecent -> "Notes.lastModifiedTimeMillis" to "DESC"
-            SortOrder.Oldest -> "Notes.lastModifiedTimeMillis" to "ASC"
-        }
-
         val tagCondition = """
             EXISTS (
                 SELECT 1 FROM NoteTags
@@ -288,33 +276,32 @@ interface RepoDatabaseDao {
             )
         """.trimIndent()
 
+        val (columns, args) = gridNoteColumns(previewLimit)
         return if (query.isEmpty()) {
             val sql = """
-                SELECT Notes.*,
-                       CASE
-                           WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
-                           ELSE 0
-                       END AS isUnique
+                SELECT $columns
                 FROM Notes
                 WHERE $tagCondition
-                ORDER BY $sortColumn $order
+                ORDER BY ${gridSortColumn(sortOrder)}
             """.trimIndent()
-            gridNotesRaw(SimpleSQLiteQuery(sql, arrayOf(tag, tag)))
+            gridNotesRaw(
+                SimpleSQLiteQuery(sql, (args + tag + tag).toTypedArray())
+            )
         } else {
             val sql = """
-                SELECT Notes.*, rank(matchinfo(NotesFts, 'pcx')) AS score,
-                       CASE
-                           WHEN COUNT(*) OVER (PARTITION BY Notes.fileName) = 1 THEN 1
-                           ELSE 0
-                       END AS isUnique
+                SELECT $columns, rank(matchinfo(NotesFts, 'pcx')) AS score
                 FROM Notes
                 JOIN NotesFts ON NotesFts.rowid = Notes.rowid
                 WHERE $tagCondition
                   AND NotesFts MATCH ?
-                ORDER BY score DESC, $sortColumn $order
+                ORDER BY score DESC, ${gridSortColumn(sortOrder)}
             """.trimIndent()
             gridNotesRaw(
-                SimpleSQLiteQuery(sql, arrayOf(tag, tag, "\"${query.replace("\"", "\"\"")}\" *"))
+                SimpleSQLiteQuery(
+                    sql,
+                    (args + tag + tag + "\"${query.replace("\"", "\"\"")}\" *")
+                        .toTypedArray(),
+                )
             )
         }
     }
@@ -716,6 +703,50 @@ private fun derivedLinks(note: Note): List<NoteLink> {
         )
     }
     return links.distinctBy { it.rawTarget }
+}
+
+private fun gridSortColumn(sortOrder: SortOrder): String = when (sortOrder) {
+    SortOrder.AZ -> "Notes.fileName ASC"
+    SortOrder.ZA -> "Notes.fileName DESC"
+    SortOrder.MostRecent -> "Notes.lastModifiedTimeMillis DESC"
+    SortOrder.Oldest -> "Notes.lastModifiedTimeMillis ASC"
+}
+
+/**
+ * The columns a grid/list card needs, with the content cut to a preview
+ * ([previewLimit] null = full content, for the full-height card setting).
+ *
+ * `isUnique` used to be a window COUNT over the whole matching set, which
+ * forced SQLite to materialize and sort every matching note before it
+ * could return the first page; an indexed NOT EXISTS per returned row is
+ * bounded by the page size. A name duplicated anywhere in the repository
+ * now counts as not unique, so the card shows the path to disambiguate.
+ */
+private fun gridNoteColumns(previewLimit: Int?): Pair<String, List<Any>> {
+    val content = if (previewLimit == null) {
+        "Notes.content AS content"
+    } else {
+        "substr(Notes.content, 1, ?) AS content"
+    }
+    val columns = """
+        Notes.relativePath AS relativePath,
+        $content,
+        Notes.lastModifiedTimeMillis AS lastModifiedTimeMillis,
+        Notes.id AS id,
+        Notes.parentPath AS parentPath,
+        Notes.fileName AS fileName,
+        Notes.fsModifiedTimeMillis AS fsModifiedTimeMillis,
+        Notes.sizeBytes AS sizeBytes,
+        Notes.nameLower AS nameLower,
+        Notes.firstImagePath AS firstImagePath,
+        CASE WHEN NOT EXISTS (
+            SELECT 1 FROM Notes AS duplicate
+            WHERE duplicate.fileName = Notes.fileName
+              AND duplicate.relativePath <> Notes.relativePath
+        ) THEN 1 ELSE 0 END AS isUnique
+    """.trimIndent()
+    val args = if (previewLimit == null) emptyList() else listOf<Any>(previewLimit)
+    return columns to args
 }
 
 object Rank : SQLiteDatabase.Function {

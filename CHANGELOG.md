@@ -5,6 +5,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- a lock button in the notes list top bar toggles read-only mode without opening the overflow menu, and the save/done button (and the editor bottom bar) stays visible while a note is locked, so edits made before locking can still be saved
+
+### Changed
+
+- performance: grid/list pages only load a short content preview per note instead of the full text (the editor fetches the whole note when one is opened), the duplicate-name check and grid ordering use indices instead of a window count over every matching note, paging no longer uses placeholder rows, card previews parse less markdown, and thumbnails reserve their space and decode off the main thread
+
+### Fixed
+
+- the caret/selection no longer jumps to the end of a long note when text is long-pressed to copy, and locking/unlocking a note keeps the reading position instead of restarting at the top or the end
+- leaving a note returns to the previous position in the notes list instead of jumping back to the top
+
 ## [26.12]
 
 ### Added

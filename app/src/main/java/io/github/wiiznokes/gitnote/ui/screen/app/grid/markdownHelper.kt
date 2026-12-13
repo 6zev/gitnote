@@ -2,8 +2,6 @@ package io.github.wiiznokes.gitnote.ui.screen.app.grid
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
@@ -101,8 +99,10 @@ fun MarkdownCustom(
         MarkdownCustomInner(
             content = content,
             typography = markdownTypography,
-            modifier = Modifier
-                .verticalScroll(state = rememberScrollState(), enabled = false),
+            // no disabled verticalScroll wrapper: every card carried a
+            // scrollable modifier (and its nested-scroll plumbing) that
+            // could never scroll, and the card already clips at 500.dp
+            modifier = Modifier,
             padding = padding,
             dimens = dimens,
             flavour = flavour,

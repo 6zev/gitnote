@@ -112,8 +112,11 @@ fun DefaultRow(
                 ) {
                     Text(text = stringResource(R.string.note_history))
                 }
-                if (!isReadOnlyModeActive && onAttachClick != null) {
+                // locked: keep the actions visible but disabled, so the
+                // bar does not change shape when the note is locked
+                if (onAttachClick != null) {
                     TextButton(
+                        enabled = !isReadOnlyModeActive,
                         modifier = Modifier.padding(10.dp),
                         onClick = {
                             bottomSheetExpanded.value = false
@@ -123,8 +126,9 @@ fun DefaultRow(
                         Text(text = stringResource(R.string.attach_file))
                     }
                 }
-                if (!isReadOnlyModeActive && onPasteImageClick != null) {
+                if (onPasteImageClick != null) {
                     TextButton(
+                        enabled = !isReadOnlyModeActive,
                         modifier = Modifier.padding(10.dp),
                         onClick = {
                             bottomSheetExpanded.value = false

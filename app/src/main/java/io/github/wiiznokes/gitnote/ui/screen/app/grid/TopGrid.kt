@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -251,6 +253,39 @@ private fun SearchBar(
                     )
                 }
 
+                // quick lock: read-only mode used to be buried in the
+                // overflow menu, but locking before opening a note (to
+                // read/copy without editing by accident) is a per-note
+                // action, so it sits next to the view toggle
+                IconButton(
+                    modifier = Modifier.size(ButtonSize),
+                    onClick = {
+                        updateSettings {
+                            this.isReadOnlyModeActive.update(!isReadOnlyModeActive)
+                        }
+                    }
+                ) {
+                    SimpleIcon(
+                        imageVector = if (isReadOnlyModeActive) {
+                            Icons.Default.Lock
+                        } else {
+                            Icons.Default.LockOpen
+                        },
+                        tint = if (isReadOnlyModeActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        contentDescription = stringResource(
+                            if (isReadOnlyModeActive) {
+                                R.string.read_only_mode_deactive
+                            } else {
+                                R.string.read_only_mode_activate
+                            }
+                        )
+                    )
+                }
+
                 IconButton(
                     modifier = Modifier.size(ButtonSize),
                     onClick = {
@@ -302,16 +337,6 @@ private fun SearchBar(
                                 CustomDropDownModel(
                                     text = stringResource(R.string.settings),
                                     onClick = onSettingsClick
-                                ),
-                                CustomDropDownModel(
-                                    text = if (isReadOnlyModeActive) stringResource(
-                                        R.string.read_only_mode_deactive
-                                    ) else stringResource(R.string.read_only_mode_activate),
-                                    onClick = {
-                                        updateSettings {
-                                            this.isReadOnlyModeActive.update(!isReadOnlyModeActive)
-                                        }
-                                    }
                                 ),
                                 CustomDropDownModel(
                                     text = stringResource(R.string.deleted_notes),

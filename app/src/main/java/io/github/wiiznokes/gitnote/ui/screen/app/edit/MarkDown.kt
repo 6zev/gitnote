@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.MutableState
@@ -39,6 +41,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +71,8 @@ import io.github.wiiznokes.gitnote.ui.component.openAttachmentExternal
 import io.github.wiiznokes.gitnote.ui.viewmodel.edit.MarkDownVM
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
 
 /**
@@ -106,15 +111,15 @@ fun MarkDownContent(
     val assetsFolder by vm.prefs.assetsFolder.getAsState()
     val text = textContent.value.text
 
-    // Which wikilinks have no note yet (marked in the preview). Debounced:
-    // the preview re-renders on every edit of a read-only note anyway, the
-    // index lookups must not run per keystroke.
+    // Which wikilinks have no note yet (marked in the preview). No debounce:
+    // the text cannot change while locked, and resolving late would swap the
+    // preview content under a selection the user just started by long
+    // pressing to copy.
     val unresolvedTargets by produceState<Set<String>>(
         initialValue = emptySet(),
         text,
         notePath,
     ) {
-        delay(300)
         val targets = parseWikiLinks(text)
             .filter { !it.embed }
             .map { it.target }
@@ -171,10 +176,32 @@ fun MarkDownContent(
         }
     }
 
+    // Keep the preview scroll across lock/unlock, and start the first
+    // locked view near the caret instead of at the top of a long note.
+    val scrollState = rememberSaveable(notePath, saver = ScrollState.Saver) {
+        ScrollState(0)
+    }
+    var positioned by rememberSaveable(notePath) { mutableStateOf(false) }
+    LaunchedEffect(notePath) {
+        if (!positioned) {
+            val fraction = if (text.isEmpty()) {
+                0f
+            } else {
+                vm.selection.value.start.toFloat() / text.length
+            }
+            if (fraction > 0f) {
+                snapshotFlow { scrollState.maxValue }
+                    .first { it != Int.MAX_VALUE && it > 0 }
+                scrollState.scrollTo((scrollState.maxValue * fraction).roundToInt())
+            }
+            positioned = true
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
     ) {
         Column(modifier = Modifier.padding(15.dp)) {
             if (noteTags.isNotEmpty()) {

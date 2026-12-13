@@ -1,6 +1,9 @@
 package io.github.wiiznokes.gitnote.ui.viewmodel
 
 import android.util.Log
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -11,6 +14,7 @@ import androidx.paging.map
 import io.github.wiiznokes.gitnote.MyApp
 import io.github.wiiznokes.gitnote.R
 import io.github.wiiznokes.gitnote.data.AppPreferences
+import io.github.wiiznokes.gitnote.data.room.GRID_NOTE_PREVIEW_CHARS
 import io.github.wiiznokes.gitnote.data.room.Note
 import io.github.wiiznokes.gitnote.data.room.NoteFolder
 import io.github.wiiznokes.gitnote.data.room.RepoDatabase
@@ -19,6 +23,7 @@ import io.github.wiiznokes.gitnote.manager.StorageManager
 import io.github.wiiznokes.gitnote.manager.normalizeTag
 import io.github.wiiznokes.gitnote.manager.tagFromSearchQuery
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
+import io.github.wiiznokes.gitnote.ui.model.GridNote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,6 +38,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -94,6 +100,21 @@ class GridViewModel : ViewModel() {
     val selectedNotes: StateFlow<List<Note>>
         get() = _selectedNotes.asStateFlow()
 
+
+    /**
+     * Scroll positions of the grid/list and of the collapsing top bar.
+     *
+     * They live in the view model, not in the composition: navigating to
+     * the editor disposes the grid, and a fresh `rememberLazy...State()`
+     * on the way back started at the top instead of where the user left
+     * the list.
+     */
+    val gridScrollState = LazyStaggeredGridState()
+    val listScrollState = LazyListState()
+    val topBarOffset = mutableFloatStateOf(0f)
+
+    /** Folder/tag/query the scroll position belongs to (see GridScreen). */
+    var lastGridViewKey: String? = null
 
     init {
         Log.d(TAG, "init")
@@ -188,6 +209,31 @@ class GridViewModel : ViewModel() {
         }
     }
 
+    private var openingNotePath: String? = null
+
+    /**
+     * Open a note from the grid/list. Pages only carry a content preview
+     * (see GRID_NOTE_PREVIEW_CHARS), so the full note is fetched here;
+     * handing the preview to the editor would truncate the file on save.
+     */
+    fun openNote(gridNote: GridNote, onReady: (Note) -> Unit) {
+        val path = gridNote.note.relativePath
+        if (openingNotePath == path) return
+        openingNotePath = path
+        viewModelScope.launch {
+            try {
+                val full = withContext(Dispatchers.IO) { dao.getNote(path) }
+                if (full != null) {
+                    onReady(full)
+                } else {
+                    uiHelper.makeToast(uiHelper.getString(R.string.note_not_found))
+                }
+            } finally {
+                openingNotePath = null
+            }
+        }
+    }
+
     fun deleteNote(note: Note) {
         CoroutineScope(Dispatchers.IO).launch {
             storageManager.deleteNote(note)
@@ -239,6 +285,7 @@ class GridViewModel : ViewModel() {
         val sortOrder: io.github.wiiznokes.gitnote.ui.model.SortOrder,
         val query: String,
         val tag: String?,
+        val showFullNoteHeight: Boolean,
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -247,8 +294,9 @@ class GridViewModel : ViewModel() {
         prefs.sortOrder.getFlow(),
         debouncedQuery,
         selectedTag,
-    ) { folder, sortOrder, query, tag ->
-        GridParams(folder, sortOrder, query, tag)
+        prefs.showFullNoteHeight.getFlow(),
+    ) { folder, sortOrder, query, tag, showFullNoteHeight ->
+        GridParams(folder, sortOrder, query, tag, showFullNoteHeight)
     }.flatMapLatest { params ->
         // typing `#tag` in the search box filters by that tag too
         val searchTag = tagFromSearchQuery(params.query)
@@ -259,14 +307,23 @@ class GridViewModel : ViewModel() {
             params.query
         }
 
+        // full-height cards render the whole note; capped cards (and the
+        // list) only need the preview the query cuts in SQL
+        val previewLimit = if (params.showFullNoteHeight) {
+            null
+        } else {
+            GRID_NOTE_PREVIEW_CHARS
+        }
         Pager(
-            // bounded: the default initialLoadSize (150) and unbounded
-            // maxSize kept the full content of every loaded note in memory
             config = PagingConfig(
-                pageSize = 50,
-                initialLoadSize = 50,
-                prefetchDistance = 25,
-                maxSize = 300,
+                pageSize = 30,
+                initialLoadSize = 30,
+                prefetchDistance = 20,
+                maxSize = 240,
+                // placeholder rows have no height in the staggered grid:
+                // a fast fling into unloaded pages collapsed and re-laid
+                // out the whole grid instead of simply loading more
+                enablePlaceholders = false,
             ),
             pagingSourceFactory = {
                 when {
@@ -274,15 +331,18 @@ class GridViewModel : ViewModel() {
                         effectiveTag,
                         params.sortOrder,
                         effectiveQuery,
+                        previewLimit,
                     )
                     effectiveQuery.isEmpty() -> dao.gridNotes(
                         params.folder,
                         params.sortOrder,
+                        previewLimit,
                     )
                     else -> dao.gridNotesWithQuery(
                         params.folder,
                         params.sortOrder,
                         effectiveQuery,
+                        previewLimit,
                     )
                 }
             }
@@ -296,7 +356,11 @@ class GridViewModel : ViewModel() {
             else gridNote.copy(selected = selected)
         }
     }.stateIn(
-        CoroutineScope(Dispatchers.IO), SharingStarted.WhileSubscribed(5000), PagingData.empty()
+        // Lazily, not WhileSubscribed: dropping the loaded pages after a
+        // few seconds in the editor meant the restored scroll index pointed
+        // past the first page on return and the list clamped back to the
+        // top. maxSize bounds what is retained.
+        viewModelScope, SharingStarted.Lazily, PagingData.empty()
     )
 
     // todo: use pager

@@ -26,59 +26,56 @@ class MarkDownVM : TextVM {
         // A long press (to select and copy) only changes the selection: the
         // smart editor must not touch it, otherwise it rewrites the text and
         // the selection of the note under the finger.
-        if (v.text.length == content.value.text.length && v.text == content.value.text) {
-            super.onValueChange(v)
-            return
-        }
+        if (handleSelectionOnlyChange(v)) return
 
-        val newValue = markdownSmartEditor(content.value, v)
-        super.onValueChange(newValue)
+        val newValue = markdownSmartEditor(currentValue(), v)
+        applyTextChange(newValue)
     }
 
     fun onTitle() {
-        val newValue = onTitle(content.value)
-        super.onValueChange(newValue)
+        val newValue = onTitle(currentValue())
+        applyTextChange(newValue)
     }
 
     fun onBold() {
-        val newValue = addOrRemovePatternAtTheExtremitiesOfSelection(content.value, "**")
-        super.onValueChange(newValue)
+        val newValue = addOrRemovePatternAtTheExtremitiesOfSelection(currentValue(), "**")
+        applyTextChange(newValue)
     }
 
     fun onItalic() {
-        val newValue = addOrRemovePatternAtTheExtremitiesOfSelection(content.value, "_")
-        super.onValueChange(newValue)
+        val newValue = addOrRemovePatternAtTheExtremitiesOfSelection(currentValue(), "_")
+        applyTextChange(newValue)
     }
 
     fun onCode() {
-        val newValue = onCode(content.value)
-        super.onValueChange(newValue)
+        val newValue = onCode(currentValue())
+        applyTextChange(newValue)
     }
 
     fun onQuote() {
-        val newValue = onQuote(content.value)
+        val newValue = onQuote(currentValue())
         //Log.d(TAG, "onQuote result: text=\"${v.text.replace("\n", "\\n")}\", start=${v.selection.start}, end=${v.selection.end}")
-        super.onValueChange(newValue)
+        applyTextChange(newValue)
     }
 
     fun onLink() {
-        val newValue = onLink(content.value)
-        super.onValueChange(newValue)
+        val newValue = onLink(currentValue())
+        applyTextChange(newValue)
     }
 
     fun onUnorderedList() {
-        val newValue = onUnorderedList(content.value)
-        super.onValueChange(newValue)
+        val newValue = onUnorderedList(currentValue())
+        applyTextChange(newValue)
     }
 
     fun onNumberedList() {
-        val newValue = onNumberedList(content.value)
-        super.onValueChange(newValue)
+        val newValue = onNumberedList(currentValue())
+        applyTextChange(newValue)
     }
 
     fun onTaskList() {
-        val newValue = onTaskList(content.value)
-        super.onValueChange(newValue)
+        val newValue = onTaskList(currentValue())
+        applyTextChange(newValue)
     }
 }
 
