@@ -299,17 +299,17 @@ fun GenericTextField(
     isReadOnlyModeActive: Boolean = false,
     textContent: State<TextFieldValue>,
 ) {
+    // TextFieldDefaults.colors is a @Composable factory: it cannot be
+    // built inside remember {}, and it only allocates a small value object
     val colorScheme = MaterialTheme.colorScheme
-    val colors = remember(colorScheme) {
-        TextFieldDefaults.colors(
-            focusedContainerColor = colorScheme.background,
-            unfocusedContainerColor = colorScheme.background,
-            focusedTextColor = colorScheme.onBackground,
-            unfocusedTextColor = colorScheme.onBackground,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-        )
-    }
+    val colors = TextFieldDefaults.colors(
+        focusedContainerColor = colorScheme.background,
+        unfocusedContainerColor = colorScheme.background,
+        focusedTextColor = colorScheme.onBackground,
+        unfocusedTextColor = colorScheme.onBackground,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+    )
     val typography = MaterialTheme.typography
     val isCode = remember(vm.previousNote.relativePath) {
         vm.previousNote.fileExtension().isCode()
