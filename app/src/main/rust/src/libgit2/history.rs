@@ -76,7 +76,10 @@ fn diff_against_parent<'a>(
         .map_err(|e| Error::git2(e, "diff_tree_to_tree"))?;
 
     // follow renames so the history of a renamed note stays complete
-    let _ = diff.find_similar(None);
+    // (find_similar(None) does not enable rename detection)
+    let mut find_opts = git2::DiffFindOptions::new();
+    find_opts.renames(true);
+    let _ = diff.find_similar(Some(&mut find_opts));
 
     Ok(diff)
 }

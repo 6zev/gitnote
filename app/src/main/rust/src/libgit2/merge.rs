@@ -79,49 +79,43 @@ fn normal_merge(
     remote: &git2::AnnotatedCommit,
     author: &GitAuthor,
 ) -> Result<MergeOutcome, git2::Error> {
-    let local_tree = repo.find_commit(local.id())?.tree()?;
-    let remote_tree = repo.find_commit(remote.id())?.tree()?;
-    let ancestor = repo
-        .find_commit(repo.merge_base(local.id(), remote.id())?)?
-        .tree()?;
-    let mut idx = repo.merge_trees(&ancestor, &local_tree, &remote_tree, None)?;
+    // repo.merge (unlike merge_trees) materialises a real merge state:
+    // the conflicted index is written to disk, MERGE_HEAD/MERGE_MSG are
+    // created and the working tree gets conflict markers. That state is
+    // what lets the user resolve conflicts in the app, complete the merge
+    // or abort it, instead of the pull silently pretending to succeed.
+    // The caller commits local changes before pulling, so the tree is
+    // clean here.
+    let mut merge_opts = git2::MergeOptions::new();
+    merge_opts.find_renames(true);
+    let mut checkout_opts = git2::build::CheckoutBuilder::new();
+    checkout_opts
+        .allow_conflicts(true)
+        .conflict_style_merge(true)
+        .force();
+    repo.merge(
+        &[remote],
+        Some(&mut merge_opts),
+        Some(&mut checkout_opts),
+    )?;
 
-    if idx.has_conflicts() {
-        let paths = conflict_paths(&idx)?;
+    let mut index = repo.index()?;
+
+    if index.has_conflicts() {
+        let paths = conflict_paths(&index)?;
         error!("Merge conflicts detected: {paths:?}");
-
-        // Leave a real merge state behind instead of silently checking out
-        // conflict markers and pretending the pull succeeded: the index
-        // (with its conflict stages) becomes the repository index,
-        // MERGE_HEAD records the commit being merged, and the working tree
-        // shows the usual conflict markers until the user resolves them.
-        let mut checkout_opts = git2::build::CheckoutBuilder::new();
-        checkout_opts
-            .allow_conflicts(true)
-            .conflict_style_merge(true)
-            .force();
-        repo.checkout_index(Some(&mut idx), Some(&mut checkout_opts))?;
-
-        repo.set_index(&mut idx)?;
-        idx.write()?;
-
-        std::fs::write(merge_head_path(repo), format!("{}\n", remote.id()))
-            .map_err(|e| git2::Error::from_str(&format!("write MERGE_HEAD: {e}")))?;
-        let _ = std::fs::write(
-            repo.path().join("MERGE_MSG"),
-            format!("Merge: {} into {}", remote.id(), local.id()),
-        );
-
         return Ok(MergeOutcome::Conflict(paths));
     }
-    let result_tree = repo.find_tree(idx.write_tree_to(repo)?)?;
-    // now create the merge commit
+
+    // Clean merge: commit the merged index with both parents, then clear
+    // the merge state repo.merge created.
+    let result_tree = repo.find_tree(index.write_tree()?)?;
     let msg = format!("Merge: {} into {}", remote.id(), local.id());
-    let sig = Signature::now(&author.name, &author.email)?;
+    let (name, email) = super::sanitize_identity(&author.name, &author.email);
+    let sig = Signature::now(&name, &email)?;
 
     let local_commit = repo.find_commit(local.id())?;
     let remote_commit = repo.find_commit(remote.id())?;
-    // Do our merge commit and set current branch head to that commit.
     let _merge_commit = repo.commit(
         Some("HEAD"),
         &sig,
@@ -130,6 +124,8 @@ fn normal_merge(
         &result_tree,
         &[&local_commit, &remote_commit],
     )?;
+    repo.cleanup_state()?;
+
     // Set working tree to match head.
     let mut checkout_opts = git2::build::CheckoutBuilder::new();
     checkout_opts.force();
