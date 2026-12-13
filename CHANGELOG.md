@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.3]
+
 ### Added
 
 - a draggable fast-scroll thumb on the right edge of a long file: drag or tap the track to jump through the note, with a percent bubble while dragging. In the editor it moves the caret (and hides the keyboard); in the locked markdown preview it scrolls the preview
