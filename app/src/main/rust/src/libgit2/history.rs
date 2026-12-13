@@ -91,8 +91,11 @@ pub fn file_history(repo: &Repository, path: &str) -> Result<Vec<HistoryEntry>, 
         // empty repository: no history
         return Ok(Vec::new());
     }
+    // TOPOLOGICAL matters: commits made within the same second (auto
+    // commits!) have equal times, and TIME alone may visit a parent
+    // before its child, which breaks rename following.
     revwalk
-        .set_sorting(git2::Sort::TIME)
+        .set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
         .map_err(|e| Error::git2(e, "revwalk sorting"))?;
 
     let mut tracked = path.to_string();
@@ -174,8 +177,11 @@ pub fn deleted_files(repo: &Repository) -> Result<Vec<DeletedEntry>, Error> {
     if revwalk.push_head().is_err() {
         return Ok(Vec::new());
     }
+    // TOPOLOGICAL matters: commits made within the same second (auto
+    // commits!) have equal times, and TIME alone may visit a parent
+    // before its child, which breaks rename following.
     revwalk
-        .set_sorting(git2::Sort::TIME)
+        .set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)
         .map_err(|e| Error::git2(e, "revwalk sorting"))?;
 
     let mut seen: HashSet<String> = HashSet::new();
