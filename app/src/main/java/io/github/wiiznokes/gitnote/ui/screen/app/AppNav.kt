@@ -10,6 +10,7 @@ import dev.olshevski.navigation.reimagined.NavBackHandler
 import dev.olshevski.navigation.reimagined.NavTransitionScope
 import dev.olshevski.navigation.reimagined.NavTransitionSpec
 import dev.olshevski.navigation.reimagined.navigate
+import dev.olshevski.navigation.reimagined.popUpTo
 import dev.olshevski.navigation.reimagined.pop
 import dev.olshevski.navigation.reimagined.rememberNavController
 import io.github.wiiznokes.gitnote.helper.NoteSaver
@@ -18,6 +19,9 @@ import io.github.wiiznokes.gitnote.ui.destination.EditParams
 import io.github.wiiznokes.gitnote.ui.destination.SettingsDestination
 import io.github.wiiznokes.gitnote.ui.screen.app.edit.EditScreen
 import io.github.wiiznokes.gitnote.ui.screen.app.grid.GridScreen
+import io.github.wiiznokes.gitnote.ui.screen.app.history.ConflictScreen
+import io.github.wiiznokes.gitnote.ui.screen.app.history.DeletedNotesScreen
+import io.github.wiiznokes.gitnote.ui.screen.app.history.NoteHistoryScreen
 import io.github.wiiznokes.gitnote.ui.screen.settings.SettingsNav
 import io.github.wiiznokes.gitnote.ui.utils.crossFade
 import io.github.wiiznokes.gitnote.ui.utils.slide
@@ -80,6 +84,15 @@ fun AppScreen(
                     onEditClick = { note, editType ->
                         navController.navigate(AppDestination.Edit(EditParams.Idle(note, editType)))
                     },
+                    onOpenHistory = { path ->
+                        navController.navigate(AppDestination.History(path))
+                    },
+                    onOpenDeletedNotes = {
+                        navController.navigate(AppDestination.DeletedNotes)
+                    },
+                    onOpenConflicts = {
+                        navController.navigate(AppDestination.Conflicts)
+                    },
                 )
             }
 
@@ -87,7 +100,32 @@ fun AppScreen(
                 editParams = it.params,
                 onFinished = {
                     navController.pop()
-                }
+                },
+                onOpenHistory = { path ->
+                    navController.navigate(AppDestination.History(path))
+                },
+            )
+
+            is AppDestination.History -> NoteHistoryScreen(
+                path = it.path,
+                onBackClick = { navController.pop() },
+                // back to the grid: an editor below in the stack would hold
+                // the pre-restore content and could overwrite the restore
+                onRestored = {
+                    navController.popUpTo { destination ->
+                        destination is AppDestination.Grid
+                    }
+                },
+            )
+
+            is AppDestination.DeletedNotes -> DeletedNotesScreen(
+                onBackClick = { navController.pop() },
+                onRestored = { navController.pop() },
+            )
+
+            is AppDestination.Conflicts -> ConflictScreen(
+                onBackClick = { navController.pop() },
+                onFinished = { navController.pop() },
             )
 
             is AppDestination.Settings -> SettingsNav(

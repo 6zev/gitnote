@@ -17,6 +17,15 @@ sealed interface AppDestination : Parcelable {
     @Parcelize
     data class Settings(val settingsDestination: SettingsDestination) : AppDestination
 
+    @Parcelize
+    data class History(val path: String) : AppDestination
+
+    @Parcelize
+    data object DeletedNotes : AppDestination
+
+    @Parcelize
+    data object Conflicts : AppDestination
+
 }
 
 @Parcelize

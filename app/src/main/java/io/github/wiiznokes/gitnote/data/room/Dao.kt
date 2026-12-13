@@ -129,6 +129,9 @@ interface RepoDatabaseDao {
     }
 
 
+    @Query("SELECT * FROM Notes WHERE relativePath = :relativePath")
+    suspend fun getNote(relativePath: String): Note?
+
     @Query("SELECT * FROM NoteFolders WHERE relativePath = ''")
     suspend fun rootNoteFolder(): NoteFolder
 

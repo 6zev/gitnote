@@ -17,7 +17,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.fragment.app.FragmentActivity
+import io.github.wiiznokes.gitnote.manager.canUseAppLock
+import io.github.wiiznokes.gitnote.manager.showAppLockPrompt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.viewModelScope
@@ -266,6 +270,51 @@ fun SettingsScreen(
                 onConfirmation = {
                     vm.closeRepo()
                     onCloseRepo()
+                }
+            )
+        }
+
+        SettingsSection(
+            title = stringResource(R.string.security)
+        ) {
+            val context = LocalContext.current
+            val appLockEnabled by vm.prefs.appLockEnabled.getAsState()
+            val lockAvailable = canUseAppLock(context)
+
+            ToggleableSettings(
+                title = stringResource(R.string.app_lock),
+                subtitle = if (lockAvailable) {
+                    stringResource(R.string.app_lock_subtitle)
+                } else {
+                    stringResource(R.string.app_lock_unavailable)
+                },
+                checked = appLockEnabled && lockAvailable,
+                onCheckedChange = { enable ->
+                    when {
+                        !lockAvailable -> {
+                            // no screen lock: never enable, explain instead
+                            vm.uiHelper.makeToast(
+                                vm.uiHelper.getString(R.string.app_lock_unavailable)
+                            )
+                        }
+                        enable -> {
+                            // prove the user can unlock before enabling
+                            val activity = context as? FragmentActivity
+                            if (activity != null) {
+                                showAppLockPrompt(
+                                    activity = activity,
+                                    title = vm.uiHelper.getString(R.string.app_lock),
+                                    subtitle = vm.uiHelper.getString(
+                                        R.string.unlock_to_continue
+                                    ),
+                                    onSuccess = {
+                                        vm.update { vm.prefs.appLockEnabled.update(true) }
+                                    },
+                                )
+                            }
+                        }
+                        else -> vm.update { vm.prefs.appLockEnabled.update(false) }
+                    }
                 }
             )
         }

@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,6 +43,7 @@ fun DefaultRow(
     vm: TextVM,
     modifier: Modifier = Modifier,
     isReadOnlyModeActive: Boolean,
+    onOpenHistory: (String) -> Unit,
     leftContent: @Composable () -> Unit = {},
 ) {
 
@@ -99,6 +101,15 @@ fun DefaultRow(
                         getParentPath(vm.previousNote.relativePath)
                     )
                 )
+                TextButton(
+                    modifier = Modifier.padding(10.dp),
+                    onClick = {
+                        bottomSheetExpanded.value = false
+                        onOpenHistory(vm.previousNote.relativePath)
+                    }
+                ) {
+                    Text(text = stringResource(R.string.note_history))
+                }
 
             }
         }

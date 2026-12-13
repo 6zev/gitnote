@@ -92,6 +92,9 @@ internal val topSpacerHeight = topBarHeight + 40.dp + 15.dp
 fun GridScreen(
     onSettingsClick: () -> Unit,
     onEditClick: (Note, EditType) -> Unit,
+    onOpenHistory: (String) -> Unit,
+    onOpenDeletedNotes: () -> Unit,
+    onOpenConflicts: () -> Unit,
 ) {
 
     val vm: GridViewModel = viewModel()
@@ -150,6 +153,7 @@ fun GridScreen(
             GridView(
                 vm = vm,
                 onEditClick = onEditClick,
+                onOpenHistory = onOpenHistory,
                 selectedNotes = selectedNotes,
                 nestedScrollConnection = nestedScrollConnection,
                 padding = padding,
@@ -176,6 +180,8 @@ fun GridScreen(
                 updateSettings = vm::updateSettings,
                 unselectAllNotes = vm::unselectAllNotes,
                 deleteSelectedNotes = vm::deleteSelectedNotes,
+                onOpenDeletedNotes = onOpenDeletedNotes,
+                onOpenConflicts = onOpenConflicts,
             )
 
         }
@@ -193,6 +199,7 @@ private fun GridView(
     vm: GridViewModel,
     nestedScrollConnection: NestedScrollConnection,
     onEditClick: (Note, EditType) -> Unit,
+    onOpenHistory: (String) -> Unit,
     selectedNotes: List<Note>,
     padding: PaddingValues,
     noteViewType: NoteViewType,
@@ -259,6 +266,7 @@ private fun GridView(
                     onNoteClick = onNoteClick,
                     onDeleteNote = onDeleteNote,
                     onSelectNote = onSelectNote,
+                    onOpenHistory = onOpenHistory,
                     vm = vm,
                 )
             }
@@ -279,6 +287,7 @@ private fun GridView(
                     onNoteClick = onNoteClick,
                     onDeleteNote = onDeleteNote,
                     onSelectNote = onSelectNote,
+                    onOpenHistory = onOpenHistory,
                 )
             }
         }
@@ -310,6 +319,7 @@ private fun GridNotesView(
     onNoteClick: (GridNote) -> Unit,
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
+    onOpenHistory: (String) -> Unit,
     vm: GridViewModel,
 ) {
 
@@ -370,6 +380,7 @@ private fun GridNotesView(
                 onNoteClick = onNoteClick,
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
+                onOpenHistory = onOpenHistory,
                 modifier = Modifier.padding(3.dp)
             )
         }
@@ -390,6 +401,7 @@ private fun NoteCard(
     onNoteClick: (GridNote) -> Unit,
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
+    onOpenHistory: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dropDownExpanded = remember {
@@ -444,6 +456,7 @@ private fun NoteCard(
                 selectionActive = selectionActive,
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
+                onOpenHistory = onOpenHistory,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -487,21 +500,28 @@ internal fun NoteActionsDropdown(
     selectionActive: Boolean,
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
+    onOpenHistory: (String) -> Unit,
     dropDownExpanded: MutableState<Boolean>,
     clickPosition: MutableState<Offset>,
 ) {
 
     val deleteText = stringResource(R.string.delete_this_note)
     val selectText = stringResource(R.string.select_multiple_notes)
+    val historyText = stringResource(R.string.note_history)
     val options = remember(
         gridNote.note.relativePath,
         selectionActive,
         deleteText,
         selectText,
+        historyText,
         onDeleteNote,
         onSelectNote,
+        onOpenHistory,
     ) {
         listOf(
+            CustomDropDownModel(
+                text = historyText,
+                onClick = { onOpenHistory(gridNote.note.relativePath) }),
             CustomDropDownModel(
                 text = deleteText,
                 onClick = { onDeleteNote(gridNote.note) }),

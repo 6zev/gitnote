@@ -12,12 +12,18 @@ use git2::{
 
 use crate::{Cred, Error, GitAuthor, callback::ProgressCB, mime_types::is_extension_supported};
 
+mod history;
 mod merge;
+
+pub use history::{DeletedEntry, HistoryEntry};
+pub use merge::{ConflictSide, MergeOutcome};
 #[cfg(test)]
 mod test;
 #[cfg(test)]
 mod test_clone;
 
+#[cfg(test)]
+mod test_conflict_history;
 #[cfg(test)]
 mod test_merge;
 
@@ -303,6 +309,15 @@ pub fn commit_all(name: &str, email: &str, message: &str) -> Result<(), Error> {
 
     let mut index = repo.index().map_err(|e| Error::git2(e, "index"))?;
 
+    // Never commit conflict markers as if they were a normal edit: while a
+    // merge is unresolved the only ways forward are resolve+complete or abort.
+    if merge::merge_in_progress(repo) || index.has_conflicts() {
+        return Err(Error::git2(
+            git2::Error::from_str("merge conflict in progress"),
+            "commit_all",
+        ));
+    }
+
     index
         .add_all(["*"].iter(), IndexAddOption::DEFAULT, None)
         .map_err(|e| Error::git2(e, "add_all"))?;
@@ -366,7 +381,7 @@ pub fn push(cred: Option<Cred>) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn pull(cred: Option<Cred>, author: &GitAuthor) -> Result<(), Error> {
+pub fn pull(cred: Option<Cred>, author: &GitAuthor) -> Result<MergeOutcome, Error> {
     apply_ssh_workaround(false);
 
     let repo = REPO.lock().expect("repo lock");
@@ -405,9 +420,59 @@ pub fn pull(cred: Option<Cred>, author: &GitAuthor) -> Result<(), Error> {
         .reference_to_annotated_commit(&fetch_head)
         .map_err(|e| Error::git2(e, "reference_to_annotated_commit"))?;
 
-    merge::do_merge(repo, &branch, commit, author).map_err(|e| e.add_message("do_merge"))?;
+    merge::do_merge(repo, &branch, commit, author).map_err(|e| e.add_message("do_merge"))
+}
 
-    Ok(())
+/* ------------------------------------------------------------------ */
+/*  conflict + history (thin wrappers over the locked repository)      */
+/* ------------------------------------------------------------------ */
+
+fn with_repo<T>(f: impl FnOnce(&Repository) -> Result<T, Error>) -> Result<T, Error> {
+    let repo = REPO.lock().expect("repo lock");
+    let repo = repo.as_ref().expect("repo");
+    f(repo)
+}
+
+/// `(merge in progress, conflicted paths)`. The merge can be in progress
+/// with no conflicted path left when everything is resolved but the merge
+/// commit has not been created yet.
+pub fn merge_state() -> Result<(bool, Vec<String>), Error> {
+    with_repo(|repo| {
+        let index = repo.index().map_err(|e| Error::git2(e, "index"))?;
+        let paths = merge::conflict_paths(&index).map_err(|e| Error::git2(e, "conflicts"))?;
+        Ok((merge::merge_in_progress(repo), paths))
+    })
+}
+
+pub fn conflict_side_content(
+    path: &str,
+    side: ConflictSide,
+) -> Result<Option<String>, Error> {
+    with_repo(|repo| merge::conflict_side_content(repo, path, side))
+}
+
+pub fn resolve_conflict(path: &str, content: Option<&str>) -> Result<(), Error> {
+    with_repo(|repo| merge::resolve_conflict(repo, path, content))
+}
+
+pub fn complete_merge(author: &GitAuthor) -> Result<(), Error> {
+    with_repo(|repo| merge::complete_merge(repo, author))
+}
+
+pub fn abort_merge() -> Result<(), Error> {
+    with_repo(|repo| merge::abort_merge(repo))
+}
+
+pub fn file_history(path: &str) -> Result<Vec<HistoryEntry>, Error> {
+    with_repo(|repo| history::file_history(repo, path))
+}
+
+pub fn file_content_at(oid: &str, path: &str) -> Result<Option<String>, Error> {
+    with_repo(|repo| history::file_content_at(repo, oid, path))
+}
+
+pub fn deleted_files() -> Result<Vec<DeletedEntry>, Error> {
+    with_repo(|repo| history::deleted_files(repo))
 }
 
 pub fn close() {

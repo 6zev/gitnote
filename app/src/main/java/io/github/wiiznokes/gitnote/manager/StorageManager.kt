@@ -8,6 +8,11 @@ import io.github.wiiznokes.gitnote.data.room.Indexer
 import io.github.wiiznokes.gitnote.data.room.Note
 import io.github.wiiznokes.gitnote.data.room.NoteFolder
 import io.github.wiiznokes.gitnote.data.room.RepoDatabase
+import io.github.wiiznokes.gitnote.ui.model.ConflictSide
+import io.github.wiiznokes.gitnote.ui.model.DeletedNoteEntry
+import io.github.wiiznokes.gitnote.ui.model.NoteHistoryEntry
+import io.github.wiiznokes.gitnote.ui.model.PullOutcome
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +51,13 @@ sealed interface SyncState {
 
     object Push : SyncState
 
+    /**
+     * A pull stopped on merge conflicts. [paths] are the files still
+     * unresolved; empty means everything is resolved and the merge only
+     * waits to be completed. Syncing is paused until then.
+     */
+    data class Conflict(val paths: List<String>) : SyncState
+
     fun isLoading(): Boolean {
         return this is Pull || this is Push
     }
@@ -56,6 +68,7 @@ sealed interface SyncState {
             is Ok -> "Sync done"
             Pull -> "Pulling"
             Push -> "Pushing"
+            is Conflict -> "Merge conflict: ${paths.size} file(s) to resolve"
         }
     }
 }
@@ -119,6 +132,15 @@ class StorageManager {
         return locker.withLock {
             Log.d(TAG, "updateDatabaseAndRepo")
 
+            // A merge is waiting for resolution: committing or pulling now
+            // would commit conflict markers / stack another merge on top.
+            val (mergeInProgress, conflictPaths) =
+                gitManager.mergeState().getOrDefault(false to emptyList())
+            if (mergeInProgress) {
+                _syncState.emit(SyncState.Conflict(conflictPaths))
+                return@withLock success(Unit)
+            }
+
             val cred = prefs.cred()
             val remoteUrl = prefs.remoteUrl.get()
             val author = prefs.gitAuthor()
@@ -135,11 +157,20 @@ class StorageManager {
 
             if (remoteUrl.isNotEmpty()) {
                 _syncState.emit(SyncState.Pull)
-                gitManager.pull(cred, author).onFailure { err ->
-                    isError = true
-                    err.message?.let { Log.e(TAG, it) }
-                    _syncState.emit(SyncState.Error(err.message))
-                }
+                gitManager.pull(cred, author)
+                    .onSuccess { outcome ->
+                        if (outcome is PullOutcome.Conflict) {
+                            // Do not index (the working tree holds conflict
+                            // markers) and do not push: resolution first.
+                            _syncState.emit(SyncState.Conflict(outcome.paths))
+                            return@withLock success(Unit)
+                        }
+                    }
+                    .onFailure { err ->
+                        isError = true
+                        err.message?.let { Log.e(TAG, it) }
+                        _syncState.emit(SyncState.Error(err.message))
+                    }
             }
 
             indexLocked(force = false).onFailure { err ->
@@ -183,6 +214,13 @@ class StorageManager {
         force: Boolean,
         progressCb: ((Progress) -> Unit)? = null
     ): Result<Unit> {
+
+        // Never index a conflicted working tree: the files contain conflict
+        // markers, the database must keep showing the pre-pull content.
+        if (gitManager.mergeState().getOrNull()?.first == true) {
+            refreshConflictState()
+            return success(Unit)
+        }
 
         val fsCommit = gitManager.lastCommit()
         val fsCommitMarker = fsCommit.ifEmpty { NO_COMMIT }
@@ -424,6 +462,12 @@ class StorageManager {
      */
     suspend fun flushPendingCommit(): Result<Unit> = gitLocker.withLock {
 
+        // During a merge conflict nothing may be committed; the pending
+        // edits are staged by completeMerge instead.
+        if (gitManager.mergeState().getOrNull()?.first == true) {
+            return@withLock success(Unit)
+        }
+
         val message = pendingCommitMessage ?: return@withLock success(Unit)
         pendingCommitMessage = null
 
@@ -467,6 +511,169 @@ class StorageManager {
 
     suspend fun consumeOkSyncState() {
         _syncState.emit(SyncState.Ok(true))
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  merge conflicts                                                    */
+    /* ------------------------------------------------------------------ */
+
+    suspend fun conflictSide(path: String, side: ConflictSide): Result<String?> =
+        gitManager.conflictSide(path, side)
+
+    /** Re-read the merge state (e.g. after a restart) into [syncState]. */
+    suspend fun refreshConflictState() {
+        val (inProgress, paths) = gitManager.mergeState().getOrNull() ?: return
+        if (inProgress) {
+            _syncState.emit(SyncState.Conflict(paths))
+        }
+    }
+
+    suspend fun resolveConflict(path: String, content: String?): Result<Unit> =
+        locker.withLock {
+            gitManager.resolveConflict(path, content).onFailure { err ->
+                _syncState.emit(SyncState.Error(err.message))
+                return@withLock failure(err)
+            }
+            val (_, paths) = gitManager.mergeState().getOrDefault(true to emptyList())
+            _syncState.emit(SyncState.Conflict(paths))
+            success(Unit)
+        }
+
+    /**
+     * Keep both versions: ours stays at [path], theirs is written to a
+     * "(conflict copy)" file next to it. When one side deleted the file,
+     * keeping both just keeps the surviving version.
+     */
+    suspend fun resolveConflictKeepBoth(path: String): Result<Unit> = locker.withLock {
+        val ours = gitManager.conflictSide(path, ConflictSide.Ours).getOrNull()
+        val theirs = gitManager.conflictSide(path, ConflictSide.Theirs).getOrNull()
+
+        val kept = ours ?: theirs
+        val copyContent = if (ours != null) theirs else null
+
+        if (copyContent != null) {
+            val repoPath = prefs.repoPath()
+            val copyPath = conflictCopyPath(path) { candidate ->
+                File(repoPath, candidate).exists()
+            }
+            val copyFile = File(repoPath, copyPath)
+            copyFile.parentFile?.mkdirs()
+            copyFile.writeText(copyContent)
+        }
+
+        gitManager.resolveConflict(path, kept).onFailure { err ->
+            _syncState.emit(SyncState.Error(err.message))
+            return@withLock failure(err)
+        }
+        val (_, paths) = gitManager.mergeState().getOrDefault(true to emptyList())
+        _syncState.emit(SyncState.Conflict(paths))
+        success(Unit)
+    }
+
+    /** Create the merge commit, re-index, then push like a normal sync. */
+    suspend fun completeMergeAndPush(): Result<Unit> = locker.withLock {
+        val author = prefs.gitAuthor()
+
+        gitManager.completeMerge(author).onFailure { err ->
+            _syncState.emit(SyncState.Error(err.message))
+            return@withLock failure(err)
+        }
+        pendingCommitMessage = null
+
+        indexLocked(force = false).onFailure { err ->
+            _syncState.emit(SyncState.Error(err.message))
+            return@withLock failure(err)
+        }
+
+        if (prefs.remoteUrl.get().isNotEmpty()) {
+            _syncState.emit(SyncState.Push)
+            gitManager.push(prefs.cred()).onFailure { err ->
+                _syncState.emit(SyncState.Error(err.message))
+                return@withLock failure(err)
+            }
+        }
+
+        _syncState.emit(SyncState.Ok(false))
+        success(Unit)
+    }
+
+    /** Back to the state before the pull, then re-index from scratch. */
+    suspend fun abortMerge(): Result<Unit> = locker.withLock {
+        gitManager.abortMerge().onFailure { err ->
+            _syncState.emit(SyncState.Error(err.message))
+            return@withLock failure(err)
+        }
+        pendingCommitMessage = null
+
+        indexLocked(force = true).onFailure { err ->
+            _syncState.emit(SyncState.Error(err.message))
+            return@withLock failure(err)
+        }
+
+        _syncState.emit(SyncState.Ok(false))
+        success(Unit)
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  note history                                                       */
+    /* ------------------------------------------------------------------ */
+
+    suspend fun fileHistory(path: String): Result<List<NoteHistoryEntry>> =
+        gitManager.fileHistory(path)
+
+    suspend fun fileContentAt(oid: String, path: String): Result<String?> =
+        gitManager.fileContentAt(oid, path)
+
+    suspend fun deletedNotes(): Result<List<DeletedNoteEntry>> =
+        gitManager.deletedFiles()
+
+    /**
+     * Restore an old version as a new commit (history is never rewritten).
+     * Works whether the note currently exists or not.
+     */
+    suspend fun restoreNoteVersion(
+        path: String,
+        oid: String,
+        pathAtCommit: String,
+    ): Result<Unit> {
+        val content = gitManager.fileContentAt(oid, pathAtCommit).getOrNull()
+            ?: return failure(Exception("version not found for $pathAtCommit"))
+        return writeRestoredNote(path, content, "gitnote restored $path from ${oid.take(7)}")
+    }
+
+    /** Restore a deleted note at its old path; never overwrites a new file. */
+    suspend fun restoreDeletedNote(entry: DeletedNoteEntry): Result<Unit> {
+        val repoPath = prefs.repoPath()
+        if (File(repoPath, entry.path).exists() || dao.getNote(entry.path) != null) {
+            return failure(
+                Exception("${entry.path} already exists, not overwriting it")
+            )
+        }
+        val content = gitManager.fileContentAt(entry.parentOid, entry.path).getOrNull()
+            ?: return failure(Exception("deleted version not found for ${entry.path}"))
+        return writeRestoredNote(
+            entry.path,
+            content,
+            "gitnote restored deleted ${entry.path}"
+        )
+    }
+
+    private suspend fun writeRestoredNote(
+        path: String,
+        content: String,
+        commitMessage: String,
+    ): Result<Unit> = update(commitMessage = commitMessage) {
+        val rootPath = prefs.repoPath()
+        val file = File(rootPath, path)
+        file.parentFile?.mkdirs()
+        file.writeText(content)
+
+        dao.ensureNoteFoldersFor(listOf(path))
+        val existing = dao.getNote(path)
+        val note = (existing ?: Note.new(relativePath = path)).copy(content = content)
+        dao.insertNote(note.withFsMetadata(rootPath))
+
+        success(Unit)
     }
 
     /**

@@ -48,7 +48,7 @@ _Supported Architecture: `arm64-v8a`, `x86_64`, `armeabi-v7a`_
 # Current limitation
 
 - Android does not differentiate case for file name, so if you have a folder named `A` and another folder named `a`, `a` will not be displayed.
-- Conflict will make the app crash
+- Merge conflicts pause syncing until they are resolved in the app (keep mine / remote / both, edit the result, complete or abort the merge)
 
 ## Contributing
 
