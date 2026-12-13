@@ -20,12 +20,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
@@ -47,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -145,7 +142,8 @@ fun GridScreen(
 
         val searchFocusRequester = remember { FocusRequester() }
 
-        val offset = remember { mutableFloatStateOf(0f) }
+        // in the view model so it survives the trip to the editor and back
+        val offset = vm.topBarOffset
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeContent,
@@ -240,7 +238,10 @@ private fun GridView(
     val onNoteClick = remember(vm, onEditClick, selectionActive) {
         { gridNote: GridNote ->
             if (!selectionActive) {
-                onEditClick(gridNote.note, EditType.Update)
+                // pages carry only a content preview: fetch the full note
+                vm.openNote(gridNote) { note ->
+                    onEditClick(note, EditType.Update)
+                }
             } else {
                 vm.selectNote(gridNote.note, add = !gridNote.selected)
             }
@@ -272,13 +273,31 @@ private fun GridView(
             .pullRefresh(pullRefreshState)
             .nestedScroll(nestedScrollConnection)
 
+        // Scroll back to the top only when the view itself changes
+        // (folder, tag or search query). This effect also runs when the
+        // grid is recreated after returning from a note; scrolling then
+        // threw away the position the user left the list at.
+        val viewKey = listOf(
+            currentNoteFolderRelativePath,
+            selectedTag.orEmpty(),
+            query.value,
+        ).joinToString("\u0000")
+        LaunchedEffect(viewKey) {
+            val last = vm.lastGridViewKey
+            vm.lastGridViewKey = viewKey
+            if (last != null && last != viewKey) {
+                vm.topBarOffset.floatValue = 0f
+                if (noteViewType == NoteViewType.Grid) {
+                    vm.gridScrollState.scrollToItem(index = 0)
+                } else {
+                    vm.listScrollState.scrollToItem(index = 0)
+                }
+            }
+        }
+
         when (noteViewType) {
             NoteViewType.Grid -> {
-                val gridState = rememberLazyStaggeredGridState()
-
-                LaunchedEffect(query.value) {
-                    gridState.scrollToItem(index = 0)
-                }
+                val gridState = vm.gridScrollState
 
                 GridNotesView(
                     gridNotes = gridNotes,
@@ -299,11 +318,7 @@ private fun GridView(
             }
 
             NoteViewType.List -> {
-                val listState = rememberLazyListState()
-
-                LaunchedEffect(query.value) {
-                    listState.scrollToItem(index = 0)
-                }
+                val listState = vm.listScrollState
 
                 NoteListView(
                     gridNotes = gridNotes,
@@ -526,7 +541,11 @@ private fun NoteCard(
                     AttachmentThumbnail(
                         repoPath = repoPath,
                         relativePath = firstImagePath,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        lastModifiedTimeMillis = gridNote.note.lastModifiedTimeMillis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .padding(bottom = 6.dp),
                     )
                 }
 
@@ -611,17 +630,24 @@ private fun rememberNestedScrollConnection(
 
     return remember {
         var shouldBlock = false
+        var keyboardHidden = false
 
         object : NestedScrollConnection {
             fun calculateOffset(delta: Float): Offset {
-                offset.floatValue = (offset.floatValue + delta).coerceIn(maxOffset, 0f)
-                //Log.d(TAG, "calculateOffset(newOffset: ${offset.floatValue}, delta: $delta)")
+                val newOffset = (offset.floatValue + delta).coerceIn(maxOffset, 0f)
+                // writing the same clamped value on every scroll delta
+                // invalidated the top bar layout for nothing during a fling
+                if (newOffset != offset.floatValue) {
+                    offset.floatValue = newOffset
+                }
                 return Offset.Zero
             }
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                //Log.d(TAG, "onPreScroll(available: ${available.y})")
-                if (!shouldBlock) keyboardController?.hide()
+                if (!shouldBlock && !keyboardHidden) {
+                    keyboardHidden = true
+                    keyboardController?.hide()
+                }
 
                 return calculateOffset(available.y)
             }
@@ -640,6 +666,7 @@ private fun rememberNestedScrollConnection(
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 shouldBlock = false
+                keyboardHidden = false
                 return super.onPostFling(consumed, available)
             }
 

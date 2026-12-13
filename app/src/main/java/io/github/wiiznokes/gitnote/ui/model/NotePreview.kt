@@ -2,13 +2,13 @@ package io.github.wiiznokes.gitnote.ui.model
 
 /**
  * How much of a note the grid card actually renders when its height is
- * capped (500.dp, see NoteCard). A card shows roughly a thousand characters
- * before the rest is clipped, so feeding the whole note (indexed notes can
- * be up to 2 MB) to the markdown parser and the text layout is pure waste
- * while scrolling. 2000 chars keeps a comfortable margin above what can be
- * visible.
+ * capped (500.dp, see NoteCard). At the card width and text size only
+ * about 600 characters fit before the rest is clipped (less with a title
+ * or thumbnail), so feeding more to the markdown parser and the text
+ * layout is pure waste while scrolling. 900 chars keeps a margin above
+ * what can be visible without parsing three screens of text per card.
  */
-const val NOTE_PREVIEW_MAX_CHARS = 2000
+const val NOTE_PREVIEW_MAX_CHARS = 900
 
 /**
  * The content a grid card should render. When the user asked for the full

@@ -90,15 +90,38 @@ private fun decodeDownsampled(file: File, maxDimensionPx: Int): Bitmap? {
     return BitmapFactory.decodeFile(file.absolutePath, options)
 }
 
-suspend fun loadAttachmentBitmap(file: File, maxDimensionPx: Int): Bitmap? {
-    if (!file.isFile) return null
-    val key = "${file.absolutePath}|${file.lastModified()}|$maxDimensionPx"
-    AttachmentBitmapCache.get(key)?.let { return it }
-    val bitmap = withContext(Dispatchers.IO) {
-        decodeDownsampled(file, maxDimensionPx)
-    } ?: return null
+private fun attachmentCacheKey(
+    file: File,
+    lastModifiedTimeMillis: Long,
+    maxDimensionPx: Int,
+): String = "${file.absolutePath}|$lastModifiedTimeMillis|$maxDimensionPx"
+
+/** Cache-only lookup, safe to call during composition (no file stat). */
+fun cachedAttachmentBitmap(
+    file: File,
+    lastModifiedTimeMillis: Long,
+    maxDimensionPx: Int,
+): Bitmap? = AttachmentBitmapCache.get(
+    attachmentCacheKey(file, lastModifiedTimeMillis, maxDimensionPx)
+)
+
+suspend fun loadAttachmentBitmap(
+    file: File,
+    maxDimensionPx: Int,
+    lastModifiedTimeMillis: Long? = null,
+): Bitmap? = withContext(Dispatchers.IO) {
+    // the stat calls live here too: they used to run on the main thread
+    // for every thumbnail entering the grid while scrolling
+    if (!file.isFile) return@withContext null
+    val key = attachmentCacheKey(
+        file,
+        lastModifiedTimeMillis ?: file.lastModified(),
+        maxDimensionPx,
+    )
+    AttachmentBitmapCache.get(key)?.let { return@withContext it }
+    val bitmap = decodeDownsampled(file, maxDimensionPx) ?: return@withContext null
     AttachmentBitmapCache.put(key, bitmap)
-    return bitmap
+    bitmap
 }
 
 /** Resolve a markdown image destination to a file inside the repository. */
@@ -196,11 +219,21 @@ class LocalImageTransformer(
 fun AttachmentThumbnail(
     repoPath: String,
     relativePath: String,
+    lastModifiedTimeMillis: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     val file = remember(repoPath, relativePath) { File(repoPath, relativePath) }
-    val bitmap by produceState<Bitmap?>(initialValue = null, file) {
-        value = loadAttachmentBitmap(file, 512)
+    // start from the cache so a card scrolling back into view does not
+    // flash empty and resize; the placeholder below reserves the same
+    // space while the first decode runs
+    val bitmap by produceState<Bitmap?>(
+        initialValue = cachedAttachmentBitmap(file, lastModifiedTimeMillis, 512),
+        file,
+        lastModifiedTimeMillis,
+    ) {
+        if (value == null) {
+            value = loadAttachmentBitmap(file, 512, lastModifiedTimeMillis)
+        }
     }
     val current = bitmap
     if (current != null) {
@@ -210,6 +243,8 @@ fun AttachmentThumbnail(
             contentScale = ContentScale.Crop,
             modifier = modifier.heightIn(max = 180.dp),
         )
+    } else {
+        Box(modifier = modifier)
     }
 }
 

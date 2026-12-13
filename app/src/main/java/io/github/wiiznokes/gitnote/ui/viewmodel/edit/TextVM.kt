@@ -64,6 +64,39 @@ open class TextVM() : ViewModel() {
     val content: State<TextFieldValue> get() = _content
 
     /**
+     * The caret/selection most recently reported by the text field.
+     *
+     * This is deliberately kept apart from [content]: feeding a
+     * selection-only change (a tap, a long press to select a word before
+     * copying, dragging a selection handle) back into the `TextField` as a
+     * new value makes Compose reconcile it against its internal buffer, and
+     * on a long note that reconciliation can drop the caret at the end of
+     * the note and scroll there. The field already owns the selection it
+     * just reported, so [content] is only replaced when the text itself
+     * changes; this state is what formatting, insert-at-cursor and the
+     * wikilink autocomplete read.
+     */
+    private val _selection = mutableStateOf(TextRange(0))
+    val selection: State<TextRange> get() = _selection
+
+    private var composition: TextRange? = null
+
+    /**
+     * The text the field itself last reported. After a transformation (the
+     * markdown smart editor rewriting a list prefix, for example) the field
+     * can briefly report a selection against its pre-transformation copy;
+     * comparing only against [content] would mistake that for an edit and
+     * rewrite the note under the user's finger.
+     */
+    private var lastFieldText: String = ""
+
+    /** Current text with the live selection, for actions acting on it. */
+    fun currentValue(): TextFieldValue = _content.value.copy(
+        selection = _selection.value,
+        composition = composition,
+    )
+
+    /**
      * The extension of the note. It is shown in the title field (`name.txt`) so
      * that it can be changed as fast as the name: the file is renamed on save.
      */
@@ -139,6 +172,7 @@ open class TextVM() : ViewModel() {
         )
 
         _content.value = textFieldValue.copy()
+        lastFieldText = textFieldValue.text
         history.add(HistoryItem(textFieldValue))
 
         Log.d(TAG, "init: ${previousNote.relativePath}, $editType")
@@ -164,6 +198,7 @@ open class TextVM() : ViewModel() {
         )
 
         _content.value = textFieldValue.copy()
+        lastFieldText = textFieldValue.text
         history.add(HistoryItem(textFieldValue))
 
         Log.d(TAG, "init saved: ${previousNote.relativePath}, $editType")
@@ -186,33 +221,48 @@ open class TextVM() : ViewModel() {
     // condition
     // todo: report this to google
     open fun onValueChange(v: TextFieldValue) {
+        if (handleSelectionOnlyChange(v)) return
+        applyTextChange(v)
+    }
 
+    /**
+     * Record a change that only moved the caret/selection, without touching
+     * [content] (see [selection]). Returns true when [v] was such a change.
+     *
+     * The text is compared against both the current note and the last text
+     * the field itself reported: after a transformation the field can report
+     * a long-press selection against its older internal copy, and treating
+     * that as an edit rewrote the note and threw the caret to the end.
+     * Length first: typing/deleting changes it, so the full-text comparison
+     * (O(note size) per keystroke) is usually skipped.
+     */
+    protected fun handleSelectionOnlyChange(v: TextFieldValue): Boolean {
         val current = _content.value
+        val sameAsCurrent = v.text.length == current.text.length && v.text == current.text
+        val sameAsField = v.text.length == lastFieldText.length && v.text == lastFieldText
+        if (!sameAsCurrent && !sameAsField) return false
 
-        // Only the selection changed: caret move, long press to select a word,
-        // copy... In that case the TextField gives us an internal copy of the
-        // value (see the comment above), which is older than the current state.
-        // Taking it as is moves the caret back to where that copy was, and the
-        // field then scrolls back to the top of a long note. So keep our own
-        // text and only take the selection.
-        // length first: typing/deleting changes it, so the full-text
-        // comparison (O(note size) per keystroke) is usually skipped
-        if (v.text.length == current.text.length && v.text == current.text) {
+        lastFieldText = v.text
+        _selection.value = TextRange(
+            start = v.selection.start.coerceIn(0, current.text.length),
+            end = v.selection.end.coerceIn(0, current.text.length),
+        )
+        composition = if (sameAsCurrent) v.composition else null
 
-            val reconciled = current.copy(
-                selection = v.selection,
-                composition = v.composition,
-            )
-
-            _content.value = reconciled
-
-            if (history.size == 1) {
-                history[0] = HistoryItem(reconciled)
-            }
-
-            return
+        // undoing back to this point should land where the user left the
+        // caret, not where the text was first loaded
+        val index = historyManager.value.index
+        if (index in history.indices && history[index].v.text == current.text) {
+            history[index] = history[index].copy(v = currentValue())
         }
+        return true
+    }
 
+    /** Apply a real text change: typing, a toolbar action, an insert. */
+    protected fun applyTextChange(v: TextFieldValue) {
+        lastFieldText = v.text
+        _selection.value = v.selection
+        composition = v.composition
         _content.value = v.copy()
 
         val historyManager = historyManager.value
@@ -309,10 +359,10 @@ open class TextVM() : ViewModel() {
     /** Insert [text] at the cursor (replacing the selection), undoable. */
     fun insertAtCursor(text: String) {
         val current = _content.value
-        val start = current.selection.min
-        val end = current.selection.max
+        val start = _selection.value.min.coerceIn(0, current.text.length)
+        val end = _selection.value.max.coerceIn(start, current.text.length)
         val newText = current.text.replaceRange(start, end, text)
-        onValueChange(
+        applyTextChange(
             TextFieldValue(
                 text = newText,
                 selection = TextRange(start + text.length),
@@ -325,7 +375,7 @@ open class TextVM() : ViewModel() {
         val current = _content.value
         val safeStart = start.coerceIn(0, current.text.length)
         val safeEnd = end.coerceIn(safeStart, current.text.length)
-        onValueChange(
+        applyTextChange(
             TextFieldValue(
                 text = current.text.replaceRange(safeStart, safeEnd, text),
                 selection = TextRange(safeStart + text.length),
@@ -339,7 +389,7 @@ open class TextVM() : ViewModel() {
             size = historyManager.size,
             index = historyManager.index - 1
         )
-        _content.value = history[historyManager.index - 1].v.copy()
+        restoreHistoryValue(history[historyManager.index - 1].v)
     }
 
     fun redo() {
@@ -348,11 +398,27 @@ open class TextVM() : ViewModel() {
             size = historyManager.size,
             index = historyManager.index + 1
         )
-        _content.value = history[historyManager.index + 1].v.copy()
+        restoreHistoryValue(history[historyManager.index + 1].v)
+    }
+
+    private fun restoreHistoryValue(v: TextFieldValue) {
+        lastFieldText = v.text
+        _selection.value = v.selection
+        composition = v.composition
+        _content.value = v.copy()
     }
 
     fun setReadOnlyMode(value: Boolean) {
         shouldForceNotReadOnlyMode.value = false
+
+        // Locking a markdown note swaps the editor for the preview and
+        // unlocking recreates it: carry the live selection into the value
+        // the recreated field starts from, otherwise it resumes from the
+        // selection of the last text change (usually the end of the note)
+        // and scrolls there instead of staying where the user was reading.
+        if (_content.value.selection != _selection.value) {
+            _content.value = currentValue()
+        }
 
         viewModelScope.launch {
             prefs.isReadOnlyModeActive.update(value)

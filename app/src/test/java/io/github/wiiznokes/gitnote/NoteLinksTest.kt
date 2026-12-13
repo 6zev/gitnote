@@ -12,11 +12,31 @@ import io.github.wiiznokes.gitnote.manager.resolveRelativeDestination
 import io.github.wiiznokes.gitnote.manager.resolveWikiTarget
 import io.github.wiiznokes.gitnote.manager.tagFromSearchQuery
 import io.github.wiiznokes.gitnote.manager.unresolvedWikiNotePath
+import io.github.wiiznokes.gitnote.manager.wikiQueryAtCursor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NoteLinksTest {
+
+    @Test
+    fun wikiQueryAtCursorFindsOpenLink() {
+        val text = "hello [[Proj"
+        assertEquals(6 to "Proj", wikiQueryAtCursor(text, text.length))
+        assertEquals(6 to "", wikiQueryAtCursor("hello [[", 8))
+        assertEquals(1 to "img", wikiQueryAtCursor("![[img", 6))
+    }
+
+    @Test
+    fun wikiQueryAtCursorRejectsClosedOrBrokenLinks() {
+        assertNull(wikiQueryAtCursor("[[Done]]", 8))
+        assertNull(wikiQueryAtCursor("[[a\nb", 5))
+        assertNull(wikiQueryAtCursor("[[a[b", 5))
+        assertNull(wikiQueryAtCursor("plain text", 10))
+        assertNull(wikiQueryAtCursor("[[a", 1))
+    }
+
 
     @Test
     fun wikiLinksBasicAliasEmbedAnchor() {

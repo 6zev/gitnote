@@ -455,7 +455,11 @@ fun EditScreen(
         floatingActionButton = {
             // bug: https://issuetracker.google.com/issues/224005027
             //AnimatedVisibility(visible = currentNoteFolderRelativePath.isNotEmpty()) {
-            if (!isReadOnlyModeActive && vm.name.value.text.isNotEmpty()) {
+            // The save/done button stays while the note is locked: locking
+            // is how the user reads and copies without editing by accident,
+            // and edits made before locking still need a way to be saved
+            // (with no edits it simply leaves the note).
+            if (vm.name.value.text.isNotEmpty()) {
                 FloatingActionButton(
                     modifier = Modifier
                         .padding(bottom = bottomBarHeight),
@@ -624,7 +628,10 @@ fun GenericTextField(
 @Composable
 private fun WikiLinkAutocomplete(vm: MarkDownVM) {
     val content = vm.content.value
-    val context = wikiQueryAtCursor(content.text, content.selection.start)
+    // the live caret: content.selection only moves on text changes, so that
+    // a long-press selection is never fed back into the field (see TextVM)
+    val cursor = vm.selection.value.start
+    val context = wikiQueryAtCursor(content.text, cursor)
         ?: return
     val (openOffset, query) = context
 
@@ -670,7 +677,7 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
                 onClick = {
                     vm.replaceRange(
                         start = openOffset,
-                        end = content.selection.start,
+                        end = cursor,
                         text = "[[$insert]]",
                     )
                 },
