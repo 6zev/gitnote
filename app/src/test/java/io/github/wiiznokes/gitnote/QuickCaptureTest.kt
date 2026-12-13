@@ -23,7 +23,7 @@ class QuickCaptureTest {
     @Test
     fun folderValidationNormalizes() {
         assertEquals("Inbox", validateRelativeFolder("Inbox"))
-        assertEquals("Notes/Inbox", validateRelativeFolder(" /Notes//Inbox/ ".replace(" /", "")))
+        assertEquals("Notes/Inbox", validateRelativeFolder("Notes//Inbox/"))
         assertEquals("Notes/Inbox", validateRelativeFolder("Notes\\Inbox"))
         assertEquals("", validateRelativeFolder(""))
         assertEquals("", validateRelativeFolder("   "))
