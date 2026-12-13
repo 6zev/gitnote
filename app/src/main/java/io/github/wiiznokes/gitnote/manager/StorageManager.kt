@@ -12,7 +12,10 @@ import io.github.wiiznokes.gitnote.ui.model.ConflictSide
 import io.github.wiiznokes.gitnote.ui.model.DeletedNoteEntry
 import io.github.wiiznokes.gitnote.ui.model.NoteHistoryEntry
 import io.github.wiiznokes.gitnote.ui.model.PullOutcome
+import io.github.wiiznokes.gitnote.widget.QuickCaptureWidgetProvider
 import java.io.File
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +76,15 @@ sealed interface SyncState {
     }
 }
 
+/**
+ * A quick-capture request (share / daily note) arrived while a merge
+ * conflict is unresolved. Nothing was written to the working tree; the
+ * request was stored as a pending capture and will be replayed once the
+ * merge is completed or aborted.
+ */
+class MergeConflictPendingException :
+    Exception("merge conflict unresolved, capture kept pending")
+
 sealed class Progress {
     data object Timestamps : Progress()
 
@@ -101,6 +113,9 @@ class StorageManager {
      * Guards the git operations that must not interleave (commit / push / pull).
      */
     private val gitLocker = Mutex()
+
+    /** Guards read-modify-write of the pending quick-capture queue. */
+    private val pendingLocker = Mutex()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -246,6 +261,9 @@ class StorageManager {
         }
 
         prefs.databaseCommit.update(fsCommitMarker)
+
+        // the most recent note may have changed with the pull
+        QuickCaptureWidgetProvider.requestUpdate(MyApp.appModule.context)
 
         return success(Unit)
     }
@@ -447,6 +465,10 @@ class StorageManager {
     private fun scheduleCommit(message: String) {
         pendingCommitMessage = message
 
+        // every note mutation goes through here: refresh the widget's
+        // "most recent note" without any polling
+        QuickCaptureWidgetProvider.requestUpdate(MyApp.appModule.context)
+
         commitJob?.cancel()
         commitJob = scope.launch {
             delay(COMMIT_DEBOUNCE_MS)
@@ -511,6 +533,241 @@ class StorageManager {
 
     suspend fun consumeOkSyncState() {
         _syncState.emit(SyncState.Ok(true))
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  quick capture (widget / share intent / daily note)                 */
+    /* ------------------------------------------------------------------ */
+
+    suspend fun isMergeInProgress(): Boolean =
+        gitManager.mergeState().getOrNull()?.first == true
+
+    suspend fun getNote(relativePath: String): Note? = dao.getNote(relativePath)
+
+    /** Most recent note for the widget; null when the index is empty. */
+    suspend fun mostRecentNote() = dao.mostRecentNote()
+
+    /** Draft for the "new note" widget/shortcut action, like the grid FAB. */
+    suspend fun newNoteDraft(): Note {
+        val parent = validateRelativeFolder(prefs.defaultPathForNewNote.get()) ?: ""
+        return Note.new(relativePath = "$parent/.${defaultExtension()}")
+    }
+
+    private suspend fun defaultExtension(): String {
+        val extension = prefs.defaultExtension.get().trim().trimStart('.')
+        return extension.takeIf {
+            it.isNotEmpty() && it.none { ch -> ch.isISOControl() || ch in "/\\?*:|\"<>`" }
+        } ?: "md"
+    }
+
+    private suspend fun inboxFolder(): String =
+        validateRelativeFolder(prefs.inboxFolder.get()) ?: DEFAULT_INBOX_FOLDER
+
+    private suspend fun dailyFolder(): String =
+        validateRelativeFolder(prefs.dailyFolder.get()) ?: DEFAULT_DAILY_FOLDER
+
+    /**
+     * Create a note from shared text in the inbox folder. The title comes
+     * from the subject / first line / link, an existing note is never
+     * overwritten, and the commit/push uses the usual debounced pipeline.
+     *
+     * While a merge conflict is unresolved nothing is written: the request
+     * is stored as a pending capture (unless [enqueueIfConflict] is false,
+     * i.e. the caller is already replaying the queue) and the result fails
+     * with [MergeConflictPendingException].
+     */
+    suspend fun createSharedNote(
+        subject: String?,
+        text: String,
+        enqueueIfConflict: Boolean = true,
+    ): Result<Note> = locker.withLock {
+        if (isMergeInProgress()) {
+            if (enqueueIfConflict) {
+                enqueuePendingCaptureLocked(
+                    PendingCapture(
+                        id = UUID.randomUUID().toString(),
+                        type = PendingCaptureType.Share,
+                        subject = subject.orEmpty(),
+                        text = text,
+                        date = "",
+                        createdAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+            refreshConflictState()
+            return@withLock failure(MergeConflictPendingException())
+        }
+
+        val repoPath = prefs.repoPath()
+        val folder = inboxFolder()
+        val title = shareNoteTitle(subject, text)
+        val extension = defaultExtension()
+        // check the index as well as the disk, case-insensitively: some
+        // filesystems cannot tell "Note.md" and "note.md" apart
+        val taken = dao.allNotePaths().mapTo(HashSet()) { it.lowercase() }
+        val path = uniqueNotePath(folder, title, extension) { candidate ->
+            candidate.lowercase() in taken ||
+                File(repoPath, candidate).exists()
+        }
+
+        val note = Note.new(
+            relativePath = path,
+            content = shareNoteContent(subject, text),
+        )
+        writeNewNoteLocked(repoPath, note).onFailure {
+            return@withLock failure(it)
+        }
+        scheduleCommit("gitnote created $path from share")
+        success(note.withFsMetadata(repoPath))
+    }
+
+    /**
+     * Open today's (or [date]'s) daily note, creating it from the template
+     * when it does not exist yet. Serialized by [locker], so tapping the
+     * widget / FAB repeatedly cannot create duplicates. Conflict handling
+     * matches [createSharedNote].
+     */
+    suspend fun openOrCreateDailyNote(
+        date: LocalDate = LocalDate.now(),
+        enqueueIfConflict: Boolean = true,
+    ): Result<Note> = locker.withLock {
+        val repoPath = prefs.repoPath()
+        val path = dailyNotePath(dailyFolder(), date, defaultExtension())
+
+        dao.getNote(path)?.let { return@withLock success(it) }
+        // same daily note under a different case (folder renamed on desktop)
+        dao.allNotePaths()
+            .firstOrNull { it.equals(path, ignoreCase = true) }
+            ?.let { existingPath ->
+                dao.getNote(existingPath)?.let { return@withLock success(it) }
+            }
+
+        if (isMergeInProgress()) {
+            if (enqueueIfConflict) {
+                enqueuePendingCaptureLocked(
+                    PendingCapture(
+                        id = UUID.randomUUID().toString(),
+                        type = PendingCaptureType.Daily,
+                        subject = "",
+                        text = "",
+                        date = dailyNoteName(date),
+                        createdAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+            refreshConflictState()
+            return@withLock failure(MergeConflictPendingException())
+        }
+
+        val file = File(repoPath, path)
+        if (file.exists()) {
+            // on disk but not indexed yet (created by another editor, or the
+            // index has not caught up): adopt it instead of overwriting
+            val note = Note.new(relativePath = path, content = file.readText())
+            dao.ensureNoteFoldersFor(listOf(path))
+            dao.insertNote(note.withFsMetadata(repoPath))
+            scheduleCommit("gitnote created $path")
+            return@withLock success(note.withFsMetadata(repoPath))
+        }
+
+        val note = Note.new(
+            relativePath = path,
+            content = renderDailyTemplate(prefs.dailyTemplate.get(), date),
+        )
+        writeNewNoteLocked(repoPath, note).onFailure {
+            return@withLock failure(it)
+        }
+        scheduleCommit("gitnote created $path")
+        success(note.withFsMetadata(repoPath))
+    }
+
+    /** Write a brand new note file + index row. Caller holds [locker]. */
+    private suspend fun writeNewNoteLocked(repoPath: String, note: Note): Result<Unit> {
+        return try {
+            val file = File(repoPath, note.relativePath)
+            file.parentFile?.mkdirs()
+            // createNewFile is atomic: never truncate an existing note
+            if (!file.createNewFile()) {
+                return failure(Exception("${note.relativePath} already exists"))
+            }
+            file.writeText(note.content)
+            dao.ensureNoteFoldersFor(listOf(note.relativePath))
+            dao.insertNote(note.withFsMetadata(repoPath))
+            success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "can't create ${note.relativePath}: ${e.message}")
+            failure(e)
+        }
+    }
+
+    suspend fun pendingCaptures(): List<PendingCapture> =
+        decodePendingCaptures(prefs.pendingQuickCaptures.get())
+
+    suspend fun enqueuePendingCapture(capture: PendingCapture) {
+        pendingLocker.withLock {
+            val queue = pendingCaptures()
+            // a daily note only needs to be queued once per day
+            val duplicate = queue.any {
+                it.id == capture.id ||
+                    (capture.type == PendingCaptureType.Daily &&
+                        it.type == PendingCaptureType.Daily &&
+                        it.date == capture.date)
+            }
+            if (!duplicate) {
+                prefs.pendingQuickCaptures.update(
+                    encodePendingCaptures(queue + capture)
+                )
+            }
+        }
+    }
+
+    /** Same as [enqueuePendingCapture] for callers already holding [locker]. */
+    private suspend fun enqueuePendingCaptureLocked(capture: PendingCapture) =
+        enqueuePendingCapture(capture)
+
+    /**
+     * Replay queued share / daily requests (after setup, or after a merge
+     * conflict was resolved). Returns the last note created/opened so the
+     * caller can navigate to it. Items that still cannot be written (merge
+     * conflict again, IO error) stay in the queue.
+     */
+    suspend fun processPendingCaptures(): Result<Note?> {
+        var lastNote: Note? = null
+        for (capture in pendingCaptures()) {
+            val result = when (capture.type) {
+                PendingCaptureType.Share -> createSharedNote(
+                    subject = capture.subject.ifEmpty { null },
+                    text = capture.text,
+                    enqueueIfConflict = false,
+                )
+
+                PendingCaptureType.Daily -> {
+                    val date = try {
+                        LocalDate.parse(capture.date)
+                    } catch (_: Exception) {
+                        LocalDate.now()
+                    }
+                    openOrCreateDailyNote(date, enqueueIfConflict = false)
+                }
+            }
+            result.onSuccess { note ->
+                lastNote = note
+                pendingLocker.withLock {
+                    prefs.pendingQuickCaptures.update(
+                        encodePendingCaptures(
+                            pendingCaptures().filter { it.id != capture.id }
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                if (err is MergeConflictPendingException) {
+                    // still blocked: keep this and every later capture queued
+                    return success(lastNote)
+                }
+                Log.e(TAG, "pending capture ${capture.id} failed: ${err.message}")
+            }
+        }
+        return success(lastNote)
     }
 
     /* ------------------------------------------------------------------ */

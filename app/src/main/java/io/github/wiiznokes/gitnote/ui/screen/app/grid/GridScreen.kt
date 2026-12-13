@@ -95,6 +95,7 @@ fun GridScreen(
     onOpenHistory: (String) -> Unit,
     onOpenDeletedNotes: () -> Unit,
     onOpenConflicts: () -> Unit,
+    onDailyNoteClick: () -> Unit,
 ) {
 
     val vm: GridViewModel = viewModel()
@@ -136,6 +137,7 @@ fun GridScreen(
                 if (selectedNotes.isEmpty()) {
                     FloatingActionButtons(
                         vm = vm,
+                        onDailyNoteClick = onDailyNoteClick,
                         // pass the state, not its value: reading it here would
                         // recompose the whole screen on every scroll delta
                         offset = offset,

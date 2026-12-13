@@ -35,6 +35,9 @@ import dev.olshevski.navigation.reimagined.popAll
 import dev.olshevski.navigation.reimagined.popUpTo
 import dev.olshevski.navigation.reimagined.rememberNavController
 import io.github.wiiznokes.gitnote.manager.APP_LOCK_TIMEOUT_MS
+import io.github.wiiznokes.gitnote.manager.PendingCapture
+import io.github.wiiznokes.gitnote.manager.PendingCaptureType
+import io.github.wiiznokes.gitnote.manager.dailyNoteName
 import io.github.wiiznokes.gitnote.manager.canUseAppLock
 import io.github.wiiznokes.gitnote.manager.showAppLockPrompt
 import io.github.wiiznokes.gitnote.ui.destination.AppDestination
@@ -55,6 +58,7 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        private const val KEY_INITIAL_INTENT_HANDLED = "initialIntentHandled"
     }
 
 
@@ -63,6 +67,74 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private var lastBackgroundAt: Long = 0L
     private var firstStart = true
+
+    /**
+     * Quick-capture action waiting to be performed by the navigation layer.
+     * It is only handed over once the app is unlocked, so a share/widget tap
+     * can never bypass the app lock.
+     */
+    private var externalActionRequest by mutableStateOf<ExternalActionRequest?>(null)
+    private var nextExternalActionId = 1L
+    private var initialIntentHandled = false
+
+    private fun requestExternalAction(action: ExternalAction) {
+        externalActionRequest = ExternalActionRequest(nextExternalActionId++, action)
+    }
+
+    /**
+     * Turn a widget / shortcut / share intent into an [ExternalAction].
+     *
+     * Share and daily-note requests are persisted in the pending-capture
+     * queue first: if the process dies, the repository is not set up yet or
+     * a merge conflict is unresolved, the content is replayed later instead
+     * of being lost. Processing the queue is idempotent, so an intent
+     * redelivered after a rotation cannot create a duplicate note.
+     */
+    private fun handleExternalIntent(intent: Intent?) {
+        when (val action = QuickCaptureIntents.parse(intent)) {
+            null -> Unit
+            ExternalAction.UnsupportedShare -> {
+                MyApp.appModule.uiHelper.makeToast(
+                    getString(R.string.share_unsupported)
+                )
+            }
+            is ExternalAction.Share -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    MyApp.appModule.storageManager.enqueuePendingCapture(
+                        PendingCapture(
+                            id = java.util.UUID.randomUUID().toString(),
+                            type = PendingCaptureType.Share,
+                            subject = action.subject.orEmpty(),
+                            text = action.text,
+                            date = "",
+                            createdAtMillis = System.currentTimeMillis(),
+                        )
+                    )
+                    withContext(Dispatchers.Main) {
+                        requestExternalAction(ExternalAction.ProcessPending)
+                    }
+                }
+            }
+            is ExternalAction.DailyNote -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    MyApp.appModule.storageManager.enqueuePendingCapture(
+                        PendingCapture(
+                            id = java.util.UUID.randomUUID().toString(),
+                            type = PendingCaptureType.Daily,
+                            subject = "",
+                            text = "",
+                            date = dailyNoteName(action.date),
+                            createdAtMillis = System.currentTimeMillis(),
+                        )
+                    )
+                    withContext(Dispatchers.Main) {
+                        requestExternalAction(ExternalAction.ProcessPending)
+                    }
+                }
+            }
+            else -> requestExternalAction(action)
+        }
+    }
 
     override fun onStart() {
         super.onStart()
@@ -108,6 +180,16 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "onCreate")
 
+        // On a recreation (rotation, process death) the launching intent is
+        // delivered again: it was already handled, and a share/daily request
+        // is safe in the pending queue, so do not handle it twice.
+        initialIntentHandled =
+            savedInstanceState?.getBoolean(KEY_INITIAL_INTENT_HANDLED) == true
+        if (!initialIntentHandled) {
+            initialIntentHandled = true
+            handleExternalIntent(intent)
+        }
+
         setContent {
 
             val vm: MainViewModel = viewModel()
@@ -130,9 +212,56 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(Unit) {
                     startDestination = withContext(Dispatchers.IO) {
                         if (vm.tryInit()) {
+                            // captures queued by an earlier session (setup
+                            // finished elsewhere, conflict resolved, process
+                            // killed) are replayed on this start
+                            if (externalActionRequest == null &&
+                                MyApp.appModule.storageManager
+                                    .pendingCaptures().isNotEmpty()
+                            ) {
+                                withContext(Dispatchers.Main) {
+                                    requestExternalAction(
+                                        ExternalAction.ProcessPending
+                                    )
+                                }
+                            }
                             Destination.App(AppDestination.Grid)
                         } else {
                             Destination.Setup(SetupDestination.Main)
+                        }
+                    }
+                }
+
+                // Widget/shortcut actions that need a repository cannot run
+                // during setup: explain instead of silently dropping them.
+                // Share/daily requests are already queued and replay after
+                // setup, so they are not touched here.
+                var setupToastShownFor by remember { mutableStateOf<Long?>(null) }
+                LaunchedEffect(startDestination, externalActionRequest, locked) {
+                    val request = externalActionRequest
+                    if (!locked &&
+                        startDestination is Destination.Setup &&
+                        request != null
+                    ) {
+                        when (request.action) {
+                            is ExternalAction.NewNote,
+                            is ExternalAction.OpenNote -> {
+                                MyApp.appModule.uiHelper.makeToast(
+                                    getString(R.string.setup_needed_first)
+                                )
+                                externalActionRequest = null
+                            }
+                            // queued share/daily: reassure, keep the request
+                            // so it replays right after setup
+                            ExternalAction.ProcessPending -> {
+                                if (setupToastShownFor != request.id) {
+                                    setupToastShownFor = request.id
+                                    MyApp.appModule.uiHelper.makeToast(
+                                        getString(R.string.share_pending_setup)
+                                    )
+                                }
+                            }
+                            else -> Unit
                         }
                     }
                 }
@@ -170,6 +299,13 @@ class MainActivity : FragmentActivity() {
                                         it is Destination.Setup
                                     }
                                     navController.navigate(Destination.App(AppDestination.Grid))
+                                    // replay a share/daily request that was
+                                    // waiting for the repository
+                                    if (externalActionRequest == null) {
+                                        requestExternalAction(
+                                            ExternalAction.ProcessPending
+                                        )
+                                    }
                                 }
                             )
                         }
@@ -177,6 +313,15 @@ class MainActivity : FragmentActivity() {
 
                         is Destination.App -> AppScreen(
                             appDestination = navDestination.appDestination,
+                            // never perform an external action behind the
+                            // app lock: it runs right after unlocking
+                            externalActionRequest =
+                                if (locked) null else externalActionRequest,
+                            onExternalActionConsumed = { id ->
+                                if (externalActionRequest?.id == id) {
+                                    externalActionRequest = null
+                                }
+                            },
                             onCloseRepo = {
                                 navController.popAll()
                                 navController.navigate(Destination.Setup(SetupDestination.Main))
@@ -225,9 +370,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_INITIAL_INTENT_HANDLED, initialIntentHandled)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         Log.d(TAG, "onNewIntent $intent")
+        setIntent(intent)
+
+        handleExternalIntent(intent)
 
         val uri = intent.data ?: return
         if (uri.scheme == "gitnote-identity" && uri.host == "register-callback") {

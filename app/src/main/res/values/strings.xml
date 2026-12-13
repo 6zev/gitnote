@@ -204,4 +204,30 @@
     <string name="app_locked">GitNote is locked</string>
     <string name="unlock_to_continue">Unlock to continue</string>
 
+    <string name="quick_capture">Quick capture</string>
+    <string name="inbox_folder">Inbox folder</string>
+    <string name="inbox_folder_subtitle">Shared text is saved as a note in this folder. Current value: "%1$s"</string>
+    <string name="daily_folder">Daily notes folder</string>
+    <string name="daily_folder_subtitle">Daily notes (yyyy-MM-dd) are kept in this folder. Current value: "%1$s"</string>
+    <string name="daily_template">Daily note template</string>
+    <string name="daily_template_subtitle">Content of a new daily note. {{date}} is replaced by the day, e.g. 2026-12-13.</string>
+    <string name="repository_root">repository root</string>
+    <string name="error_invalid_folder">Invalid folder: use a relative path inside the repository, without ".." or ".git".</string>
+    <string name="widget_description">Create a note, open today\'s daily note and see the most recent note.</string>
+    <string name="widget_new_note">New note</string>
+    <string name="widget_daily_note">Daily note</string>
+    <string name="widget_open_app">Open app</string>
+    <string name="widget_no_notes">No notes yet</string>
+    <string name="widget_setup_needed">Set up a repository to start capturing notes.</string>
+    <string name="shortcut_new_note_long">Create a new note</string>
+    <string name="shortcut_daily_note_long">Open today\'s daily note</string>
+    <string name="daily_note">Daily note</string>
+    <string name="share_saved">Saved to %1$s</string>
+    <string name="share_unsupported">GitNote can only save shared text for now. Attachments are not supported yet.</string>
+    <string name="share_pending_setup">Kept for later: finish setting up a repository and it will be saved.</string>
+    <string name="capture_pending_conflict">Merge conflict unresolved: your capture is kept and will be saved once the conflict is resolved.</string>
+    <string name="setup_needed_first">Set up a repository first.</string>
+    <string name="note_not_found">This note no longer exists.</string>
+    <string name="capture_failed">Could not save the note: %1$s</string>
+
 </resources>

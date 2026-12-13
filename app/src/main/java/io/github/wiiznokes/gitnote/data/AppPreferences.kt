@@ -2,6 +2,9 @@ package io.github.wiiznokes.gitnote.data
 
 import android.content.Context
 import io.github.wiiznokes.gitnote.MyApp
+import io.github.wiiznokes.gitnote.manager.DEFAULT_DAILY_FOLDER
+import io.github.wiiznokes.gitnote.manager.DEFAULT_DAILY_TEMPLATE
+import io.github.wiiznokes.gitnote.manager.DEFAULT_INBOX_FOLDER
 import io.github.wiiznokes.gitnote.manager.PreferencesManager
 import io.github.wiiznokes.gitnote.manager.SecretCrypto
 import io.github.wiiznokes.gitnote.manager.SecretMigrationAction
@@ -251,6 +254,20 @@ class AppPreferences(
     }
 
     val isReadOnlyModeActive = booleanPreference("isReadOnlyModeActive", false)
+
+    // Quick capture (widget / share intent / daily note). Folders are
+    // relative to the repository root, "" means the root itself. They are
+    // validated with validateRelativeFolder before being stored.
+    val inboxFolder = stringPreference("inboxFolder", DEFAULT_INBOX_FOLDER)
+    val dailyFolder = stringPreference("dailyFolder", DEFAULT_DAILY_FOLDER)
+    val dailyTemplate = stringPreference("dailyTemplate", DEFAULT_DAILY_TEMPLATE)
+
+    /**
+     * Share / daily-note requests waiting for a usable repository (setup not
+     * done yet, or a merge conflict is unresolved), encoded with
+     * encodePendingCaptures so shared content survives a restart.
+     */
+    val pendingQuickCaptures = stringPreference("pendingQuickCaptures", "")
 
 }
 

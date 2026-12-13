@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Implicit actions on purpose: debug/nightly builds have an
+         applicationId suffix, so a hard-coded targetPackage would break
+         the shortcuts there. MainActivity declares these actions. -->
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_new_note"
+        android:shortcutId="new_note"
+        android:shortcutLongLabel="@string/shortcut_new_note_long"
+        android:shortcutShortLabel="@string/widget_new_note">
+        <intent
+            android:action="io.github.wiiznokes.gitnote.action.NEW_NOTE" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_daily_note"
+        android:shortcutId="daily_note"
+        android:shortcutLongLabel="@string/shortcut_daily_note_long"
+        android:shortcutShortLabel="@string/widget_daily_note">
+        <intent
+            android:action="io.github.wiiznokes.gitnote.action.DAILY_NOTE" />
+    </shortcut>
+</shortcuts>

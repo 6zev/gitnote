@@ -132,6 +132,25 @@ interface RepoDatabaseDao {
     @Query("SELECT * FROM Notes WHERE relativePath = :relativePath")
     suspend fun getNote(relativePath: String): Note?
 
+    /** Lightweight projection for the home-screen widget: no content read. */
+    data class RecentNote(
+        val relativePath: String,
+        val fileName: String,
+        val lastModifiedTimeMillis: Long,
+    )
+
+    @Query(
+        """
+        SELECT relativePath, fileName, lastModifiedTimeMillis FROM Notes
+        ORDER BY lastModifiedTimeMillis DESC LIMIT 1
+        """
+    )
+    suspend fun mostRecentNote(): RecentNote?
+
+    /** Every indexed note path; used to avoid name collisions on share. */
+    @Query("SELECT relativePath FROM Notes")
+    suspend fun allNotePaths(): List<String>
+
     @Query("SELECT * FROM NoteFolders WHERE relativePath = ''")
     suspend fun rootNoteFolder(): NoteFolder
 
