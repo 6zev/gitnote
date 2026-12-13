@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.1]
+
 ### Added
 
 - a lock button in the notes list top bar toggles read-only mode without opening the overflow menu, and the save/done button (and the editor bottom bar) stays visible while a note is locked, so edits made before locking can still be saved
