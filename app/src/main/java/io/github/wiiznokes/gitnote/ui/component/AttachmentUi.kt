@@ -49,7 +49,11 @@ import io.github.wiiznokes.gitnote.manager.isImageFileName
 import io.github.wiiznokes.gitnote.manager.mimeTypeForFileName
 import io.github.wiiznokes.gitnote.manager.resolveRelativeDestination
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -105,6 +109,12 @@ fun cachedAttachmentBitmap(
     attachmentCacheKey(file, lastModifiedTimeMillis, maxDimensionPx)
 )
 
+// A fast fling can put dozens of thumbnails on screen at once: cap the
+// parallel decodes and coalesce concurrent requests for the same image
+// (several notes can reference it) instead of decoding it repeatedly.
+private val decodeSemaphore = Semaphore(4)
+private val inFlightDecodes = mutableMapOf<String, CompletableDeferred<Bitmap?>>()
+
 suspend fun loadAttachmentBitmap(
     file: File,
     maxDimensionPx: Int,
@@ -119,9 +129,34 @@ suspend fun loadAttachmentBitmap(
         maxDimensionPx,
     )
     AttachmentBitmapCache.get(key)?.let { return@withContext it }
-    val bitmap = decodeDownsampled(file, maxDimensionPx) ?: return@withContext null
-    AttachmentBitmapCache.put(key, bitmap)
-    bitmap
+
+    val (deferred, isOwner) = synchronized(inFlightDecodes) {
+        val existing = inFlightDecodes[key]
+        if (existing != null) {
+            existing to false
+        } else {
+            val created = CompletableDeferred<Bitmap?>()
+            inFlightDecodes[key] = created
+            created to true
+        }
+    }
+    if (!isOwner) return@withContext deferred.await()
+
+    try {
+        val bitmap = withContext(NonCancellable) {
+            decodeSemaphore.withPermit {
+                decodeDownsampled(file, maxDimensionPx)
+            }
+        }
+        if (bitmap != null) AttachmentBitmapCache.put(key, bitmap)
+        deferred.complete(bitmap)
+        bitmap
+    } catch (e: Exception) {
+        deferred.completeExceptionally(e)
+        throw e
+    } finally {
+        synchronized(inFlightDecodes) { inFlightDecodes.remove(key) }
+    }
 }
 
 /** Resolve a markdown image destination to a file inside the repository. */
@@ -214,25 +249,27 @@ class LocalImageTransformer(
     }
 }
 
-/** Small thumbnail for grid/list cards; decodes at most 512px. */
+/** Small thumbnail for grid/list cards, decoded near its display size. */
 @Composable
 fun AttachmentThumbnail(
     repoPath: String,
     relativePath: String,
     lastModifiedTimeMillis: Long = 0L,
     modifier: Modifier = Modifier,
+    maxDimensionPx: Int = 512,
 ) {
     val file = remember(repoPath, relativePath) { File(repoPath, relativePath) }
     // start from the cache so a card scrolling back into view does not
     // flash empty and resize; the placeholder below reserves the same
     // space while the first decode runs
     val bitmap by produceState<Bitmap?>(
-        initialValue = cachedAttachmentBitmap(file, lastModifiedTimeMillis, 512),
+        initialValue = cachedAttachmentBitmap(file, lastModifiedTimeMillis, maxDimensionPx),
         file,
         lastModifiedTimeMillis,
+        maxDimensionPx,
     ) {
         if (value == null) {
-            value = loadAttachmentBitmap(file, 512, lastModifiedTimeMillis)
+            value = loadAttachmentBitmap(file, maxDimensionPx, lastModifiedTimeMillis)
         }
     }
     val current = bitmap

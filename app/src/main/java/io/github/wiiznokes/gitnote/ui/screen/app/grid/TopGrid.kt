@@ -84,6 +84,7 @@ import io.github.wiiznokes.gitnote.ui.component.CustomDropDown
 import io.github.wiiznokes.gitnote.ui.component.CustomDropDownModel
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
 import io.github.wiiznokes.gitnote.ui.model.NoteViewType
+import io.github.wiiznokes.gitnote.ui.model.SortOrder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -113,6 +114,10 @@ fun TopBar(
     updateSettings: (suspend AppPreferences.() -> Unit) -> Unit,
     unselectAllNotes: () -> Unit,
     deleteSelectedNotes: () -> Unit,
+    pinSelectedNotes: () -> Unit,
+    unpinSelectedNotes: () -> Unit,
+    sortOrder: SortOrder,
+    onSortOrderChange: (SortOrder) -> Unit,
     onOpenDeletedNotes: () -> Unit,
     onOpenConflicts: () -> Unit,
 ) {
@@ -137,6 +142,8 @@ fun TopBar(
                 consumeOkSyncState = consumeOkSyncState,
                 isReadOnlyModeActive = isReadOnlyModeActive,
                 updateSettings = updateSettings,
+                sortOrder = sortOrder,
+                onSortOrderChange = onSortOrderChange,
                 onOpenDeletedNotes = onOpenDeletedNotes,
                 onOpenConflicts = onOpenConflicts,
             )
@@ -146,6 +153,8 @@ fun TopBar(
                 selectedNotesNumber = selectedNotesNumber,
                 unselectAllNotes = unselectAllNotes,
                 deleteSelectedNotes = deleteSelectedNotes,
+                pinSelectedNotes = pinSelectedNotes,
+                unpinSelectedNotes = unpinSelectedNotes,
             )
         }
     }
@@ -168,6 +177,8 @@ private fun SearchBar(
     consumeOkSyncState: () -> Unit,
     isReadOnlyModeActive: Boolean,
     updateSettings: (suspend AppPreferences.() -> Unit) -> Unit,
+    sortOrder: SortOrder,
+    onSortOrderChange: (SortOrder) -> Unit,
     onOpenDeletedNotes: () -> Unit,
     onOpenConflicts: () -> Unit,
 ) {
@@ -334,6 +345,15 @@ private fun SearchBar(
                         CustomDropDown(
                             expanded = expanded,
                             options = listOf(
+                                // quick sort, without a trip to Settings
+                                *SortOrder.entries.map { order ->
+                                    CustomDropDownModel(
+                                        text = (if (order == sortOrder) "✓ " else "") +
+                                            stringResource(R.string.sort_by) +
+                                            ": " + order.toString(),
+                                        onClick = { onSortOrderChange(order) }
+                                    )
+                                }.toTypedArray(),
                                 CustomDropDownModel(
                                     text = stringResource(R.string.settings),
                                     onClick = onSettingsClick
@@ -381,6 +401,8 @@ private fun SelectableTopBar(
     selectedNotesNumber: Int,
     unselectAllNotes: () -> Unit,
     deleteSelectedNotes: () -> Unit,
+    pinSelectedNotes: () -> Unit,
+    unpinSelectedNotes: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -442,6 +464,14 @@ private fun SelectableTopBar(
                     CustomDropDown(
                         expanded = expanded,
                         options = listOf(
+                            CustomDropDownModel(
+                                text = stringResource(R.string.pin_selected),
+                                onClick = { pinSelectedNotes() }
+                            ),
+                            CustomDropDownModel(
+                                text = stringResource(R.string.unpin_selected),
+                                onClick = { unpinSelectedNotes() }
+                            ),
                             CustomDropDownModel(
                                 text = pluralStringResource(
                                     R.plurals.delete_selected_notes,
@@ -590,6 +620,10 @@ private fun TopBarPreview() {
         selectedNotesNumber = 0,
         unselectAllNotes = { },
         deleteSelectedNotes = {},
+        pinSelectedNotes = {},
+        unpinSelectedNotes = {},
+        sortOrder = SortOrder.MostRecent,
+        onSortOrderChange = {},
         onOpenDeletedNotes = {},
         onOpenConflicts = {},
     )

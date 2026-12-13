@@ -27,10 +27,13 @@ private const val TAG = "RepoDatabase"
     // v4: Note got nameLower / firstImagePath, plus the NoteTags / NoteLinks
     // derived tables for wikilinks, backlinks and tags.
     // v5: fileName / lastModifiedTimeMillis indices for the grid queries.
+    // v6: NoteFolder parentPath/folderName + index (recursive CTE joins),
+    // Note preview/pathLower columns, NoteTags covering index, FTS
+    // unicode61 tokenizer with remove_diacritics (accent-free search).
     // The database is only a derived index of the git worktree: it is always
     // rebuildable from the files, so a destructive migration is safe here (the
     // callback below resets the commit marker, which triggers a full re-index).
-    version = 5
+    version = 6
 )
 abstract class RepoDatabase : RoomDatabase() {
 
@@ -69,8 +72,6 @@ abstract class RepoDatabase : RoomDatabase() {
                 )
 
                 config.functions.add(SQLiteFunction("rank", 1, Rank))
-                config.functions.add(SQLiteFunction("parentPath", 1, ParentPath))
-                config.functions.add(SQLiteFunction("fullName", 1, FullName))
 
                 val options = RequerySQLiteOpenHelperFactory.ConfigurationOptions { config }
                 RequerySQLiteOpenHelperFactory(listOf(options)).create(configuration)

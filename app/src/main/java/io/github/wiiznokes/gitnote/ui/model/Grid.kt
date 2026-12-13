@@ -43,5 +43,6 @@ data class GridNote(
     @Embedded
     val note: Note,
     val isUnique: Boolean,
-    val selected: Boolean = false,
+    // selection/pin state is read from path sets in the item, not baked
+    // into the paging data (remapping every page per toggle was wasteful)
 )

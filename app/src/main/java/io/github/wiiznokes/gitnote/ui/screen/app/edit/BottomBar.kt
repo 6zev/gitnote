@@ -1,14 +1,11 @@
 package io.github.wiiznokes.gitnote.ui.screen.app.edit
 
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -30,7 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
 import io.github.wiiznokes.gitnote.R
+import io.github.wiiznokes.gitnote.manager.textStats
 import io.github.wiiznokes.gitnote.ui.viewmodel.edit.TextVM
 import io.github.wiiznokes.gitnote.utils.getParentPath
 
@@ -47,13 +46,14 @@ fun DefaultRow(
     leftContent: @Composable () -> Unit = {},
     onAttachClick: (() -> Unit)? = null,
     onPasteImageClick: (() -> Unit)? = null,
+    onFindClick: (() -> Unit)? = null,
+    onOutlineClick: (() -> Unit)? = null,
 ) {
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(bottomBarHeight)
-            .scrollable(rememberScrollState(initial = 0), orientation = Orientation.Horizontal),
+            .height(bottomBarHeight),
     ) {
 
         Row(
@@ -112,6 +112,40 @@ fun DefaultRow(
                 ) {
                     Text(text = stringResource(R.string.note_history))
                 }
+                if (onFindClick != null) {
+                    TextButton(
+                        modifier = Modifier.padding(10.dp),
+                        onClick = {
+                            bottomSheetExpanded.value = false
+                            onFindClick()
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.find_replace))
+                    }
+                }
+                if (onOutlineClick != null) {
+                    TextButton(
+                        modifier = Modifier.padding(10.dp),
+                        onClick = {
+                            bottomSheetExpanded.value = false
+                            onOutlineClick()
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.outline))
+                    }
+                }
+                // word/char/line count, computed only while the sheet is
+                // open so typing never pays for the scan
+                val stats = remember(vm.content.value.text) {
+                    textStats(vm.content.value.text)
+                }
+                Text(
+                    modifier = Modifier.padding(10.dp),
+                    text = stringResource(
+                        R.string.text_stats,
+                        stats.words, stats.chars, stats.lines, stats.readingMinutes,
+                    )
+                )
                 // locked: keep the actions visible but disabled, so the
                 // bar does not change shape when the note is locked
                 if (onAttachClick != null) {

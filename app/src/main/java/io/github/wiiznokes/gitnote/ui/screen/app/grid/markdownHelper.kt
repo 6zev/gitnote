@@ -215,3 +215,39 @@ fun markdownTypographyScaled(
             .toSpanStyle()
     )
 )
+/**
+ * Locked-note preview renderer. Same remembered parser/flavour/components
+ * as the grid cards: the mikepenz `Markdown` defaults allocate a fresh
+ * parser and typography on every recomposition and defeat its own cache,
+ * which is exactly what a long locked note cannot afford.
+ */
+@Composable
+fun MarkdownPreview(
+    content: String,
+    imageTransformer: ImageTransformer,
+) {
+    val flavour = remember { GFMFlavourDescriptor() }
+    val parser = remember(flavour) {
+        MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable)
+    }
+    val components = remember {
+        markdownComponents(checkbox = {
+            MarkdownCheckBox(
+                it.content,
+                it.node,
+                it.typography.text
+            )
+        })
+    }
+    val referenceLinkHandler = remember { ReferenceLinkHandlerImpl() }
+    MarkdownCustomInner(
+        content = content,
+        typography = markdownTypography(),
+        modifier = Modifier,
+        flavour = flavour,
+        parser = parser,
+        imageTransformer = imageTransformer,
+        components = components,
+        referenceLinkHandler = referenceLinkHandler,
+    )
+}

@@ -3,6 +3,7 @@ package io.github.wiiznokes.gitnote.data.room
 import android.os.Parcelable
 import androidx.room.Entity
 import androidx.room.Fts4
+import androidx.room.FtsOptions
 import androidx.room.Index
 import io.github.wiiznokes.gitnote.BuildConfig
 import io.github.wiiznokes.gitnote.data.platform.NodeFs
@@ -17,13 +18,31 @@ import java.time.Instant
 private const val TAG = "DatabaseSchema"
 
 
+/** Parent of a folder path; null for the root folder itself. */
+internal fun folderParentPath(relativePath: String): String? =
+    if (relativePath.isEmpty()) {
+        null
+    } else {
+        relativePath.substringBeforeLast("/", missingDelimiterValue = "")
+    }
+
 @Entity(
     tableName = "NoteFolders",
     primaryKeys = ["relativePath"],
+    indices = [
+        // the recursive descendant-folder CTE joins on parentPath for
+        // every grid page; without a stored, indexed column it called a
+        // custom SQL function on every folder row, every time
+        Index(value = ["parentPath"]),
+    ],
 )
 data class NoteFolder(
     val relativePath: String,
     val id: Int,
+    /** Parent folder path, null for the root (so it never matches a join). */
+    val parentPath: String? = folderParentPath(relativePath),
+    /** Last path segment, stored so drawer sorting needs no SQL function. */
+    val folderName: String = relativePath.substringAfterLast("/"),
 ) {
 
     companion object {
@@ -31,9 +50,12 @@ data class NoteFolder(
             relativePath: String,
             id: Int = RepoDatabase.generateUid()
         ): NoteFolder {
+            val clean = removeFirstAndLastSlash(relativePath)
             return NoteFolder(
-                relativePath = removeFirstAndLastSlash(relativePath),
-                id = id
+                relativePath = clean,
+                id = id,
+                parentPath = folderParentPath(clean),
+                folderName = clean.substringAfterLast("/"),
             )
         }
     }
@@ -47,11 +69,6 @@ data class NoteFolder(
 
     fun fullName(): String {
         return relativePath.substringAfterLast("/")
-    }
-
-    fun parentPath(): String? {
-        if (relativePath == "") return null
-        return relativePath.substringBeforeLast("/", missingDelimiterValue = "")
     }
 
     fun toFolderFs(rootPath: String): NodeFs.Folder {
@@ -116,6 +133,16 @@ data class Note(
      * thumbnails never parse the content.
      */
     val firstImagePath: String = "",
+    /**
+     * First [GRID_NOTE_PREVIEW_CHARS] chars of the content, stored in its
+     * own column: grid pages used `substr(content, 1, 1201)`, but SQLite
+     * still has to walk the overflow pages of a large note row to reach
+     * the start of its content. A small preview column keeps page loads
+     * off the big rows entirely.
+     */
+    val preview: String = content.take(GRID_NOTE_PREVIEW_CHARS),
+    /** Lowercase full path, for wikilink autocomplete without lower(). */
+    val pathLower: String = relativePath.lowercase(),
 ) : Parcelable, Serializable {
 
     companion object {
@@ -143,6 +170,8 @@ data class Note(
                         missingDelimiterValue = cleanRelativePath.substringAfterLast('/')
                     )
                     .lowercase(),
+                preview = content.take(GRID_NOTE_PREVIEW_CHARS),
+                pathLower = cleanRelativePath.lowercase(),
             )
         }
     }
@@ -196,7 +225,11 @@ data class Note(
     override fun hashCode(): Int = id
 }
 
-@Fts4(contentEntity = Note::class)
+@Fts4(
+    contentEntity = Note::class,
+    tokenizer = FtsOptions.TOKENIZER_UNICODE61,
+    tokenizerArgs = ["remove_diacritics=1"],
+)
 @Entity(tableName = "NotesFts")
 data class NoteFts(
     val relativePath: String,
@@ -211,7 +244,8 @@ data class NoteFts(
 @Entity(
     tableName = "NoteTags",
     primaryKeys = ["notePath", "tag"],
-    indices = [Index(value = ["tag"])],
+    // covering: tag filter + tag counts read (tag, notePath) only
+    indices = [Index(value = ["tag", "notePath"])],
 )
 data class NoteTag(
     val notePath: String,

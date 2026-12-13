@@ -69,8 +69,34 @@ class GridViewModel : ViewModel() {
 
     /** Every indexed tag with its note count, for the drawer. */
     val tagCounts = dao.tagCounts().stateIn(
-        CoroutineScope(Dispatchers.IO), SharingStarted.WhileSubscribed(5000), emptyList()
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+
+    /** Pinned note paths, floated to the top by the grid queries. */
+    val pinnedPaths: StateFlow<Set<String>> = prefs.pinnedPaths.getFlow().stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet()
+    )
+
+    fun togglePin(relativePath: String) {
+        viewModelScope.launch {
+            val current = prefs.pinnedPaths.get()
+            prefs.pinnedPaths.update(
+                if (relativePath in current) current - relativePath
+                else current + relativePath
+            )
+        }
+    }
+
+    fun setPinnedSelected(pinned: Boolean) {
+        val paths = selectedNotes.value.map { it.relativePath }.toSet()
+        unselectAllNotes()
+        viewModelScope.launch {
+            val current = prefs.pinnedPaths.get()
+            prefs.pinnedPaths.update(
+                if (pinned) current + paths else current - paths
+            )
+        }
+    }
 
     val syncState = storageManager.syncState
 
@@ -121,11 +147,10 @@ class GridViewModel : ViewModel() {
     }
 
     suspend fun refreshSelectedNotes() {
-        selectedNotes.value.filter { selectedNote ->
-            dao.isNoteExist(selectedNote.relativePath)
-        }.let { newSelectedNotes ->
-            _selectedNotes.emit(newSelectedNotes)
-        }
+        val selected = selectedNotes.value
+        if (selected.isEmpty()) return
+        val existing = dao.existingNotePaths(selected.map { it.relativePath }).toSet()
+        _selectedNotes.emit(selected.filter { it.relativePath in existing })
     }
 
     fun refresh() {
@@ -286,17 +311,23 @@ class GridViewModel : ViewModel() {
         val query: String,
         val tag: String?,
         val showFullNoteHeight: Boolean,
+        val pinnedPaths: List<String>,
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val gridNotes = combine(
-        currentNoteFolderRelativePath,
-        prefs.sortOrder.getFlow(),
-        debouncedQuery,
-        selectedTag,
-        prefs.showFullNoteHeight.getFlow(),
-    ) { folder, sortOrder, query, tag, showFullNoteHeight ->
-        GridParams(folder, sortOrder, query, tag, showFullNoteHeight)
+        combine(
+            currentNoteFolderRelativePath,
+            prefs.sortOrder.getFlow(),
+            debouncedQuery,
+            selectedTag,
+            prefs.showFullNoteHeight.getFlow(),
+        ) { folder, sortOrder, query, tag, showFullNoteHeight ->
+            GridParams(folder, sortOrder, query, tag, showFullNoteHeight, emptyList())
+        },
+        prefs.pinnedPaths.getFlow(),
+    ) { params, pinned ->
+        params.copy(pinnedPaths = pinned.toList())
     }.flatMapLatest { params ->
         // typing `#tag` in the search box filters by that tag too
         val searchTag = tagFromSearchQuery(params.query)
@@ -332,29 +363,24 @@ class GridViewModel : ViewModel() {
                         params.sortOrder,
                         effectiveQuery,
                         previewLimit,
+                        params.pinnedPaths,
                     )
                     effectiveQuery.isEmpty() -> dao.gridNotes(
                         params.folder,
                         params.sortOrder,
                         previewLimit,
+                        params.pinnedPaths,
                     )
                     else -> dao.gridNotesWithQuery(
                         params.folder,
                         params.sortOrder,
                         effectiveQuery,
                         previewLimit,
+                        params.pinnedPaths,
                     )
                 }
             }
         ).flow.cachedIn(viewModelScope)
-    }.combine(selectedNotes) { gridNotes, selectedNotes ->
-        val selectedIds = selectedNotes.mapTo(HashSet()) { it.id }
-        gridNotes.map { gridNote ->
-            val selected = gridNote.note.id in selectedIds
-            // keep the same instance when nothing changed for this note
-            if (selected == gridNote.selected) gridNote
-            else gridNote.copy(selected = selected)
-        }
     }.stateIn(
         // Lazily, not WhileSubscribed: dropping the loaded pages after a
         // few seconds in the editor meant the restored scroll index pointed
@@ -374,7 +400,7 @@ class GridViewModel : ViewModel() {
         val (currentNoteFolderRelativePath, sortOrder) = pair
         dao.drawerFolders(currentNoteFolderRelativePath, sortOrder)
     }.stateIn(
-        CoroutineScope(Dispatchers.IO), SharingStarted.WhileSubscribed(5000), emptyList()
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
 
     fun reloadDatabase() {

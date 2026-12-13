@@ -248,4 +248,22 @@
     <string name="note_not_found">This note no longer exists.</string>
     <string name="capture_failed">Could not save the note: %1$s</string>
 
+    <string name="find_replace">Find &amp; replace</string>
+    <string name="find_hint">Find in note</string>
+    <string name="replace_hint">Replace with</string>
+    <string name="find_no_matches">No matches</string>
+    <string name="find_match_count">%1$d / %2$d</string>
+    <string name="replace_one">Replace</string>
+    <string name="replace_all">Replace all</string>
+    <string name="replaced_count">Replaced %1$d occurrence(s)</string>
+    <string name="match_case">Match case</string>
+    <string name="outline">Outline</string>
+    <string name="outline_empty">No headings or declarations in this note.</string>
+    <string name="text_stats">%1$d words · %2$d characters · %3$d lines · ~%4$d min read</string>
+    <string name="pin_note">Pin note</string>
+    <string name="unpin_note">Unpin note</string>
+    <string name="pin_selected">Pin selected notes</string>
+    <string name="unpin_selected">Unpin selected notes</string>
+    <string name="sort_by">Sort by</string>
+
 </resources>

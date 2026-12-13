@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +55,9 @@ internal fun NoteListView(
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
     onOpenHistory: (String) -> Unit,
+    selectedPaths: Set<String>,
+    pinnedPaths: Set<String>,
+    onTogglePin: (Note) -> Unit,
 ) {
 
     LazyColumn(
@@ -72,7 +76,7 @@ internal fun NoteListView(
 
         items(
             count = gridNotes.itemCount,
-            key = gridNotes.itemKey { it.note.id },
+            key = gridNotes.itemKey { it.note.relativePath },
             contentType = { "note" }
         ) { index ->
             val gridNote = gridNotes[index] ?: return@items
@@ -89,8 +93,7 @@ internal fun NoteListView(
                 }
             }
             val formattedDate = remember(gridNote.note.lastModifiedTimeMillis) {
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                    .format(Date(gridNote.note.lastModifiedTimeMillis))
+                listDateFormat.format(Date(gridNote.note.lastModifiedTimeMillis))
             }
 
             NoteListRow(
@@ -104,6 +107,9 @@ internal fun NoteListView(
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
                 onOpenHistory = onOpenHistory,
+                selected = gridNote.note.relativePath in selectedPaths,
+                pinned = gridNote.note.relativePath in pinnedPaths,
+                onTogglePin = onTogglePin,
             )
         }
 
@@ -125,12 +131,15 @@ private fun NoteListRow(
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
     onOpenHistory: (String) -> Unit,
+    selected: Boolean,
+    pinned: Boolean,
+    onTogglePin: (Note) -> Unit,
 ) {
     val dropDownExpanded = remember { mutableStateOf(false) }
     val clickPosition = remember { mutableStateOf(Offset.Zero) }
 
     val rowBackground =
-        if (gridNote.selected) MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
+        if (selected) MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
         else MaterialTheme.colorScheme.surface
 
     Column(
@@ -157,6 +166,8 @@ private fun NoteListRow(
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
                 onOpenHistory = onOpenHistory,
+                pinned = pinned,
+                onTogglePin = onTogglePin,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -174,6 +185,7 @@ private fun NoteListRow(
                         relativePath = firstImagePath,
                         lastModifiedTimeMillis = gridNote.note.lastModifiedTimeMillis,
                         modifier = Modifier.size(48.dp),
+                        maxDimensionPx = 192,
                     )
                 } else {
                     Icon(
@@ -204,6 +216,16 @@ private fun NoteListRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                if (pinned) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
 
@@ -213,3 +235,5 @@ private fun NoteListRow(
         )
     }
 }
+private val listDateFormat: DateFormat =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
