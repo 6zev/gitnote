@@ -205,6 +205,7 @@ fun StringSettings(
     stringValue: String,
     showFullText: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
+    singleLine: Boolean = true,
     onChange: (String) -> Unit,
 ) {
 
@@ -229,6 +230,7 @@ fun StringSettings(
         actionText = stringResource(id = R.string.save),
         defaultString = stringValue,
         keyboardType = keyboardType,
+        singleLine = singleLine,
         onValidation = onChange
     )
 

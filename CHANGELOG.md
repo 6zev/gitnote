@@ -7,6 +7,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- quick capture: home-screen widget (new note, daily note, most recent note), launcher shortcuts, and sharing text/links into an inbox folder (also from the text selection menu). A capture made before setup or during a merge conflict is kept and saved once the repository can be written again
+- daily notes: open or create today's note (yyyy-MM-dd) from the grid, the widget or a shortcut, with a configurable folder and template (`{{date}}` placeholder). Inbox/daily folders are configurable in Settings and validated to stay inside the repository
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen
 - no keystore is stored in the repository anymore: the release and the nightly builds take theirs from the `KEY_*` / `NIGHTLY_KEY_*` secrets, the debug build uses the standard machine debug key
 - the git author email is read from `/user/emails` when the token allows it, and falls back to the github noreply address

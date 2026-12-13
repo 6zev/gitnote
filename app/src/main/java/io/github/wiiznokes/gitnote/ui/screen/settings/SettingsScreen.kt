@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.fragment.app.FragmentActivity
 import io.github.wiiznokes.gitnote.manager.canUseAppLock
+import io.github.wiiznokes.gitnote.manager.validateRelativeFolder
 import io.github.wiiznokes.gitnote.manager.showAppLockPrompt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -270,6 +271,68 @@ fun SettingsScreen(
                 onConfirmation = {
                     vm.closeRepo()
                     onCloseRepo()
+                }
+            )
+        }
+
+
+        SettingsSection(
+            title = stringResource(R.string.quick_capture)
+        ) {
+            // folders are relative to the repository root; invalid values
+            // (absolute path, "..", ".git") are rejected, never stored
+            fun updateFolder(
+                value: String,
+                update: suspend (String) -> Unit,
+            ) {
+                val normalized = validateRelativeFolder(value)
+                if (normalized == null) {
+                    vm.uiHelper.makeToast(
+                        vm.uiHelper.getString(R.string.error_invalid_folder)
+                    )
+                } else {
+                    vm.update { update(normalized) }
+                }
+            }
+
+            val inboxFolder by vm.prefs.inboxFolder.getAsState()
+            StringSettings(
+                title = stringResource(R.string.inbox_folder),
+                subtitle = stringResource(
+                    R.string.inbox_folder_subtitle,
+                    inboxFolder.ifEmpty {
+                        stringResource(R.string.repository_root)
+                    }
+                ),
+                stringValue = inboxFolder,
+                onChange = { updated ->
+                    updateFolder(updated) { vm.prefs.inboxFolder.update(it) }
+                }
+            )
+
+            val dailyFolder by vm.prefs.dailyFolder.getAsState()
+            StringSettings(
+                title = stringResource(R.string.daily_folder),
+                subtitle = stringResource(
+                    R.string.daily_folder_subtitle,
+                    dailyFolder.ifEmpty {
+                        stringResource(R.string.repository_root)
+                    }
+                ),
+                stringValue = dailyFolder,
+                onChange = { updated ->
+                    updateFolder(updated) { vm.prefs.dailyFolder.update(it) }
+                }
+            )
+
+            val dailyTemplate by vm.prefs.dailyTemplate.getAsState()
+            StringSettings(
+                title = stringResource(R.string.daily_template),
+                subtitle = stringResource(R.string.daily_template_subtitle),
+                stringValue = dailyTemplate,
+                singleLine = false,
+                onChange = { updated ->
+                    vm.update { vm.prefs.dailyTemplate.update(updated) }
                 }
             )
         }
