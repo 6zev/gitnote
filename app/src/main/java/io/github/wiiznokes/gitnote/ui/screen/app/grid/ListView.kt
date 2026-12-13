@@ -48,6 +48,7 @@ internal fun NoteListView(
     onNoteClick: (GridNote) -> Unit,
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
+    onOpenHistory: (String) -> Unit,
 ) {
 
     LazyColumn(
@@ -89,6 +90,7 @@ internal fun NoteListView(
                 onNoteClick = onNoteClick,
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
+                onOpenHistory = onOpenHistory,
             )
         }
 
@@ -107,6 +109,7 @@ private fun NoteListRow(
     onNoteClick: (GridNote) -> Unit,
     onDeleteNote: (Note) -> Unit,
     onSelectNote: (Note) -> Unit,
+    onOpenHistory: (String) -> Unit,
 ) {
     val dropDownExpanded = remember { mutableStateOf(false) }
     val clickPosition = remember { mutableStateOf(Offset.Zero) }
@@ -138,6 +141,7 @@ private fun NoteListRow(
                 selectionActive = selectionActive,
                 onDeleteNote = onDeleteNote,
                 onSelectNote = onSelectNote,
+                onOpenHistory = onOpenHistory,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )

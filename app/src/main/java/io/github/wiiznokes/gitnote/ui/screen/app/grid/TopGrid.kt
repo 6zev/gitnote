@@ -111,6 +111,8 @@ fun TopBar(
     updateSettings: (suspend AppPreferences.() -> Unit) -> Unit,
     unselectAllNotes: () -> Unit,
     deleteSelectedNotes: () -> Unit,
+    onOpenDeletedNotes: () -> Unit,
+    onOpenConflicts: () -> Unit,
 ) {
 
     AnimatedContent(
@@ -133,6 +135,8 @@ fun TopBar(
                 consumeOkSyncState = consumeOkSyncState,
                 isReadOnlyModeActive = isReadOnlyModeActive,
                 updateSettings = updateSettings,
+                onOpenDeletedNotes = onOpenDeletedNotes,
+                onOpenConflicts = onOpenConflicts,
             )
         } else {
             SelectableTopBar(
@@ -162,6 +166,8 @@ private fun SearchBar(
     consumeOkSyncState: () -> Unit,
     isReadOnlyModeActive: Boolean,
     updateSettings: (suspend AppPreferences.() -> Unit) -> Unit,
+    onOpenDeletedNotes: () -> Unit,
+    onOpenConflicts: () -> Unit,
 ) {
 
 
@@ -240,7 +246,8 @@ private fun SearchBar(
                 if (isEmpty) {
                     SyncStateIcon(
                         state = syncState,
-                        onConsumeOkSyncState = consumeOkSyncState
+                        onConsumeOkSyncState = consumeOkSyncState,
+                        onOpenConflicts = onOpenConflicts,
                     )
                 }
 
@@ -306,6 +313,16 @@ private fun SearchBar(
                                         }
                                     }
                                 ),
+                                CustomDropDownModel(
+                                    text = stringResource(R.string.deleted_notes),
+                                    onClick = onOpenDeletedNotes
+                                ),
+                                if (syncState is SyncState.Conflict) {
+                                    CustomDropDownModel(
+                                        text = stringResource(R.string.merge_conflicts),
+                                        onClick = onOpenConflicts
+                                    )
+                                } else null,
                                 if (BuildConfig.BUILD_TYPE != "release") {
                                     CustomDropDownModel(
                                         text = stringResource(R.string.reload_database),
@@ -420,7 +437,8 @@ private fun SelectableTopBar(
 @Composable
 private fun SyncStateIcon(
     state: SyncState,
-    onConsumeOkSyncState: () -> Unit
+    onConsumeOkSyncState: () -> Unit,
+    onOpenConflicts: () -> Unit,
 ) {
     var modifier: Modifier = Modifier
 
@@ -475,11 +493,15 @@ private fun SyncStateIcon(
             IconButton(
                 modifier = Modifier.size(ButtonSize),
                 onClick = {
-                    scope.launch {
-                        if (tooltipState.isVisible) {
-                            tooltipState.dismiss()
-                        } else {
-                            tooltipState.show()
+                    if (state is SyncState.Conflict) {
+                        onOpenConflicts()
+                    } else {
+                        scope.launch {
+                            if (tooltipState.isVisible) {
+                                tooltipState.dismiss()
+                            } else {
+                                tooltipState.show()
+                            }
                         }
                     }
                 }
@@ -495,6 +517,12 @@ private fun SyncStateIcon(
                         imageVector = Icons.Default.CloudDone,
                         contentDescription = "Sync Done",
                         modifier = modifier,
+                    )
+
+                    is SyncState.Conflict -> Icon(
+                        painter = painterResource(R.drawable.cloud_alert_24px),
+                        contentDescription = "Merge conflict",
+                        modifier = modifier
                     )
 
                     Pull -> Icon(
@@ -536,6 +564,8 @@ private fun TopBarPreview() {
         updateSettings = { },
         selectedNotesNumber = 0,
         unselectAllNotes = { },
-        deleteSelectedNotes = {}
+        deleteSelectedNotes = {},
+        onOpenDeletedNotes = {},
+        onOpenConflicts = {},
     )
 }

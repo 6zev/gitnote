@@ -169,4 +169,39 @@
     <string name="confirmation_quit_edit_dialog">Are you sure you want to quit ? You will lose all changes.</string>
     <string name="warning_folder_deletion">WARNING: Are you sure you want to continue? The directory will be deleted.</string>
 
+    <string name="note_history">Note history</string>
+    <string name="no_history">No history for this note yet.</string>
+    <string name="diff_with_current">Diff with current</string>
+    <string name="view_content">Content</string>
+    <string name="diff">Diff</string>
+    <string name="restore_this_version">Restore</string>
+    <string name="restore_version_confirmation">Restore this version? It will be saved as a new commit, the current version stays in history.</string>
+    <string name="deleted_notes">Deleted notes</string>
+    <string name="no_deleted_notes">No deleted note found in history.</string>
+    <string name="restore_deleted_note">Restore this note</string>
+    <string name="merge_conflicts">Merge conflicts</string>
+    <string name="no_merge_conflict">No merge conflict.</string>
+    <string name="all_conflicts_resolved">All conflicts are resolved. Complete the merge to create the merge commit and push.</string>
+    <string name="merge_conflict_explanation">The pull stopped on conflicts. Syncing is paused and nothing was overwritten: choose what to keep for each file, then complete the merge, or abort to go back to before the pull.</string>
+    <string name="conflict_mine">Mine</string>
+    <string name="conflict_remote">Remote</string>
+    <string name="conflict_base">Common ancestor</string>
+    <string name="edit_result">Edit result</string>
+    <string name="keep_mine">Keep mine</string>
+    <string name="keep_remote">Keep remote</string>
+    <string name="keep_both">Keep both (remote as conflict copy)</string>
+    <string name="save_edited_result">Save edited result</string>
+    <string name="complete_merge">Complete merge</string>
+    <string name="abort_merge">Abort merge</string>
+    <string name="abort_merge_confirmation">Abort the merge and go back to the state before the pull? Resolutions made here will be lost.</string>
+    <string name="file_deleted_on_this_side">(file deleted on this side)</string>
+    <string name="security">Security</string>
+    <string name="app_lock">App lock</string>
+    <string name="app_lock_subtitle">Require fingerprint or device PIN/password when opening the app or returning after 1 minute in background.</string>
+    <string name="app_lock_unavailable">Set a screen lock (PIN, pattern or password) on this device first: without it the app lock cannot be enabled.</string>
+    <string name="app_lock_enabled">App lock enabled</string>
+    <string name="unlock">Unlock</string>
+    <string name="app_locked">GitNote is locked</string>
+    <string name="unlock_to_continue">Unlock to continue</string>
+
 </resources>

@@ -181,6 +181,54 @@ const _IS_EXTENSION_SUPPORTED_LIB_METHOD: NativeMethod = native_method! {
     static extern fn is_extension_supported_lib(extension: JString) -> jboolean,
 };
 
+const _MERGE_STATE_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_mergeStateLib",
+    static extern fn merge_state_lib(out_paths: JObject) -> jint,
+};
+
+const _CONFLICT_SIDE_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_conflictSideLib",
+    static extern fn conflict_side_lib(path: JString, side: jint) -> JString,
+};
+
+const _RESOLVE_CONFLICT_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_resolveConflictLib",
+    static extern fn resolve_conflict_lib(path: JString, content: JString) -> jint,
+};
+
+const _COMPLETE_MERGE_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_completeMergeLib",
+    static extern fn complete_merge_lib(name: JString, email: JString) -> jint,
+};
+
+const _ABORT_MERGE_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_abortMergeLib",
+    static extern fn abort_merge_lib() -> jint,
+};
+
+const _FILE_HISTORY_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_fileHistoryLib",
+    static extern fn file_history_lib(path: JString, out_entries: JObject) -> jint,
+};
+
+const _FILE_CONTENT_AT_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_fileContentAtLib",
+    static extern fn file_content_at_lib(oid: JString, path: JString) -> JString,
+};
+
+const _DELETED_FILES_LIB_METHOD: NativeMethod = native_method! {
+    java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
+    export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_deletedFilesLib",
+    static extern fn deleted_files_lib(out_entries: JObject) -> jint,
+};
+
 const _GET_URL_INFO_LIB_METHOD: NativeMethod = native_method! {
     java_type = "io.github.wiiznokes.gitnote.manager.GitManagerKt",
     export = "Java_io_github_wiiznokes_gitnote_manager_GitManagerKt_getUrlInfoLib",
@@ -505,8 +553,12 @@ fn pull_lib<'local>(
     let name: String = name.try_to_string(env).unwrap();
     let email: String = email.try_to_string(env).unwrap();
     let author = GitAuthor { name, email };
-    unwrap_or_log!(libgit2::pull(cred, &author), "pull");
-    Ok(OK)
+    let outcome = unwrap_or_log!(libgit2::pull(cred, &author), "pull");
+    // 1 = merge stopped on conflicts, the repo is in merge state
+    Ok(match outcome {
+        libgit2::MergeOutcome::Clean => OK,
+        libgit2::MergeOutcome::Conflict(_) => 1,
+    })
 }
 
 fn free_lib<'local>(
@@ -655,4 +707,168 @@ fn get_url_info_lib<'local>(
         .unwrap();
 
     Ok(obj)
+}
+
+/* ------------------------------------------------------------------ */
+/*  conflict + history                                                 */
+/*                                                                     */
+/*  Lists are returned through an ArrayList<String> out parameter,     */
+/*  entries encoded with unit separators (see GitManager.kt).          */
+/* ------------------------------------------------------------------ */
+
+fn add_to_list(
+    env: &mut Env,
+    list: &JObject,
+    value: &str,
+) -> Result<(), jni::errors::Error> {
+    let j_value = env.new_string(value)?;
+    env.call_method(
+        list,
+        jni_str!("add"),
+        jni_sig!((JObject) -> jboolean),
+        &[(&j_value).into()],
+    )?;
+    Ok(())
+}
+
+/// Fields must not contain the separator or newlines.
+fn encode_field(value: &str) -> String {
+    value.replace(['\u{1f}', '\n', '\r'], " ")
+}
+
+fn merge_state_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    out_paths: JObject<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let (in_progress, paths) = unwrap_or_log!(libgit2::merge_state(), "merge_state");
+    for path in &paths {
+        add_to_list(env, &out_paths, path)?;
+    }
+    Ok(if in_progress { 1 } else { 0 })
+}
+
+fn conflict_side_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+    side: jint,
+) -> Result<JString<'local>, jni::errors::Error> {
+    let path = path.try_to_string(env).unwrap();
+    let Some(side) = libgit2::ConflictSide::from_code(side) else {
+        return Ok(JString::null());
+    };
+    match libgit2::conflict_side_content(&path, side) {
+        Ok(Some(content)) => Ok(env.new_string(content)?),
+        Ok(None) => Ok(JString::null()),
+        Err(e) => {
+            error!("conflict_side_content: {e}");
+            Ok(JString::null())
+        }
+    }
+}
+
+fn resolve_conflict_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+    content: JString<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let path = path.try_to_string(env).unwrap();
+    // null content = delete the file
+    let content = if content.is_null() {
+        None
+    } else {
+        Some(content.try_to_string(env).unwrap())
+    };
+    unwrap_or_log!(
+        libgit2::resolve_conflict(&path, content.as_deref()),
+        "resolve_conflict"
+    );
+    Ok(OK)
+}
+
+fn complete_merge_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+    email: JString<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let author = GitAuthor {
+        name: name.try_to_string(env).unwrap(),
+        email: email.try_to_string(env).unwrap(),
+    };
+    unwrap_or_log!(libgit2::complete_merge(&author), "complete_merge");
+    Ok(OK)
+}
+
+fn abort_merge_lib<'local>(
+    _env: &mut Env<'local>,
+    _class: JClass<'local>,
+) -> Result<jint, jni::errors::Error> {
+    unwrap_or_log!(libgit2::abort_merge(), "abort_merge");
+    Ok(OK)
+}
+
+fn file_history_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+    out_entries: JObject<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let path = path.try_to_string(env).unwrap();
+    let entries = unwrap_or_log!(libgit2::file_history(&path), "file_history");
+    for entry in entries {
+        let encoded = [
+            entry.oid,
+            entry.time_millis.to_string(),
+            encode_field(&entry.author_name),
+            encode_field(&entry.author_email),
+            encode_field(&entry.message),
+            encode_field(&entry.path),
+        ]
+        .join("\u{1f}");
+        add_to_list(env, &out_entries, &encoded)?;
+    }
+    Ok(OK)
+}
+
+fn file_content_at_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    oid: JString<'local>,
+    path: JString<'local>,
+) -> Result<JString<'local>, jni::errors::Error> {
+    let oid = oid.try_to_string(env).unwrap();
+    let path = path.try_to_string(env).unwrap();
+    match libgit2::file_content_at(&oid, &path) {
+        Ok(Some(content)) => Ok(env.new_string(content)?),
+        Ok(None) => Ok(JString::null()),
+        Err(e) => {
+            error!("file_content_at: {e}");
+            Ok(JString::null())
+        }
+    }
+}
+
+fn deleted_files_lib<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    out_entries: JObject<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let entries = unwrap_or_log!(libgit2::deleted_files(), "deleted_files");
+    for entry in entries {
+        let encoded = [
+            encode_field(&entry.path),
+            entry.deletion_oid,
+            entry.parent_oid,
+            entry.time_millis.to_string(),
+            encode_field(&entry.author_name),
+            encode_field(&entry.author_email),
+            encode_field(&entry.message),
+        ]
+        .join("\u{1f}");
+        add_to_list(env, &out_entries, &encoded)?;
+    }
+    Ok(OK)
 }

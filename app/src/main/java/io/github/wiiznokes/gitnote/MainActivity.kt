@@ -3,8 +3,18 @@ package io.github.wiiznokes.gitnote
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +34,9 @@ import dev.olshevski.navigation.reimagined.navigate
 import dev.olshevski.navigation.reimagined.popAll
 import dev.olshevski.navigation.reimagined.popUpTo
 import dev.olshevski.navigation.reimagined.rememberNavController
+import io.github.wiiznokes.gitnote.manager.APP_LOCK_TIMEOUT_MS
+import io.github.wiiznokes.gitnote.manager.canUseAppLock
+import io.github.wiiznokes.gitnote.manager.showAppLockPrompt
 import io.github.wiiznokes.gitnote.ui.destination.AppDestination
 import io.github.wiiznokes.gitnote.ui.destination.Destination
 import io.github.wiiznokes.gitnote.ui.destination.SetupDestination
@@ -38,7 +51,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
@@ -46,6 +59,50 @@ class MainActivity : ComponentActivity() {
 
 
     val authFlow: MutableSharedFlow<String> = MutableSharedFlow(replay = 0)
+
+    private var locked by mutableStateOf(false)
+    private var lastBackgroundAt: Long = 0L
+    private var firstStart = true
+
+    override fun onStart() {
+        super.onStart()
+
+        val prefs = MyApp.appModule.appPreferences
+        val lockEnabled = prefs.appLockEnabled.getBlocking()
+
+        if (lockEnabled) {
+            // keep note content out of screenshots and the recents thumbnail
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+
+        if (!lockEnabled) {
+            locked = false
+        } else if (!canUseAppLock(this)) {
+            // The screen lock was removed after enabling the app lock:
+            // disable it instead of locking the user out.
+            Log.w(TAG, "app lock enabled but device cannot authenticate, disabling")
+            lifecycleScope.launch(Dispatchers.IO) {
+                prefs.appLockEnabled.update(false)
+            }
+            locked = false
+        } else if (firstStart ||
+            System.currentTimeMillis() - lastBackgroundAt >= APP_LOCK_TIMEOUT_MS
+        ) {
+            locked = true
+        }
+        firstStart = false
+    }
+
+    private fun promptUnlock() {
+        showAppLockPrompt(
+            activity = this,
+            title = getString(R.string.app_locked),
+            subtitle = getString(R.string.unlock_to_continue),
+            onSuccess = { locked = false },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +149,7 @@ class MainActivity : ComponentActivity() {
                     return@GitNoteTheme
                 }
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 val navController =
                     rememberNavController(startDestination = destination)
 
@@ -126,6 +184,30 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+
+                if (locked) {
+                    LaunchedEffect(Unit) { promptUnlock() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.app_locked),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Button(
+                            onClick = { promptUnlock() },
+                            modifier = Modifier.padding(top = 16.dp),
+                        ) {
+                            Text(stringResource(R.string.unlock))
+                        }
+                    }
+                }
+                }
             }
         }
     }
@@ -136,6 +218,7 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStop() {
         super.onStop()
+        lastBackgroundAt = System.currentTimeMillis()
 
         lifecycleScope.launch(Dispatchers.IO) {
             MyApp.appModule.storageManager.flushPendingCommit()

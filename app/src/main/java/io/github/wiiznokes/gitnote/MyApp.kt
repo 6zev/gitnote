@@ -23,6 +23,13 @@ class MyApp : Application() {
 
         scope.launch {
             appModule.appPreferences.preload()
+            // move credentials of older versions to encrypted storage
+            try {
+                appModule.appPreferences.migrateSecrets()
+            } catch (e: Exception) {
+                // plaintext is kept on failure, migration retries next start
+                Log.w(TAG, "secret migration failed: ${e.javaClass.simpleName}")
+            }
         }
     }
 }

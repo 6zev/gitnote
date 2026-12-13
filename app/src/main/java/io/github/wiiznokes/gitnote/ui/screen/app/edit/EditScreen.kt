@@ -66,6 +66,7 @@ private const val TAG = "EditScreen"
 fun EditScreen(
     editParams: EditParams,
     onFinished: () -> Unit,
+    onOpenHistory: (String) -> Unit,
 ) {
 
 
@@ -263,6 +264,7 @@ fun EditScreen(
                         DefaultRow(
                             vm = vm,
                             isReadOnlyModeActive = isReadOnlyModeActive,
+                            onOpenHistory = onOpenHistory,
                             leftContent = {
                                 SmallButton(
                                     onClick = {
@@ -282,6 +284,7 @@ fun EditScreen(
                     DefaultRow(
                         vm = vm,
                         isReadOnlyModeActive = isReadOnlyModeActive,
+                        onOpenHistory = onOpenHistory,
                     )
                 }
             }

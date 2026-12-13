@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
 import io.github.wiiznokes.gitnote.manager.PreferencesManager.Companion.editor
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -21,9 +22,19 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 
+/**
+ * Credentials live in their own DataStore file so it can be excluded from
+ * backup (see res/xml/backup_rules.xml) without losing the other settings.
+ * Values there are ciphertext, see [SecretCrypto].
+ */
+private val Context.secretsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "secrets"
+)
+
 abstract class PreferencesManager(private val context: Context, name: String) {
     private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = name)
     protected val dataStore get() = context.dataStore
+    protected val secretsDataStore get() = context.secretsDataStore
 
     suspend fun preload() {
         dataStore.data.first()
@@ -43,6 +54,16 @@ abstract class PreferencesManager(private val context: Context, name: String) {
 
     protected fun setPreference(key: String, default: Set<String>) =
         SetPreference(dataStore, key, default)
+
+    /**
+     * A credential encrypted with a Keystore key. [legacy] is where older
+     * versions stored it in plaintext: it is read as a fallback until the
+     * migration cleared it, and cleared on every write.
+     */
+    protected fun secretPreference(
+        key: String,
+        legacy: Preference<String>,
+    ) = SecretPreference(StringPreference(secretsDataStore, key, ""), legacy)
 
     protected inline fun <reified E : Enum<E>> enumPreference(
         key: String,
@@ -85,6 +106,8 @@ abstract class Preference<T>(
         .distinctUntilChanged()
 
     fun getFlow() = flow
+
+    internal fun rawFlow(): Flow<T> = flow
 
     suspend fun get(): T = flow.first()
 
@@ -178,3 +201,46 @@ class SetPreference(
 }
 
 
+
+/**
+ * A string preference whose stored value is AES-GCM ciphertext (see
+ * [SecretCrypto]). Same get/update/getAsState shape as [Preference] so call
+ * sites do not change.
+ */
+class SecretPreference(
+    private val stored: StringPreference,
+    private val legacy: Preference<String>,
+) {
+    /** The raw ciphertext currently stored ("" when unset). */
+    suspend fun rawValue(): String = stored.get()
+
+    suspend fun get(): String {
+        val ciphertext = stored.get()
+        if (ciphertext.isNotEmpty()) {
+            SecretCrypto.decrypt(ciphertext)?.let { return it }
+        }
+        // not migrated yet, or decryption failed: the plaintext of older
+        // versions is still the source of truth
+        return legacy.get()
+    }
+
+    fun getBlocking(): String = runBlocking { get() }
+
+    @Composable
+    fun getAsState() = stored.rawFlow()
+        .map { ciphertext ->
+            if (ciphertext.isEmpty()) "" else SecretCrypto.decrypt(ciphertext) ?: ""
+        }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = remember { getBlocking() })
+
+    suspend fun update(value: String) {
+        stored.update(if (value.isEmpty()) "" else SecretCrypto.encrypt(value))
+        // a stale plaintext must never resurrect an old credential
+        if (legacy.get().isNotEmpty()) {
+            legacy.update("")
+        }
+    }
+
+    suspend fun reset() = update("")
+}
