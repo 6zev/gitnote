@@ -72,10 +72,11 @@ fun MarkdownCustom(
     val parser = remember(flavour) {
         MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable)
     }
-    val typography = MaterialTheme.typography
-    val markdownTypography = remember(typography) {
-        markdownTypographyScaled(typography = typography)
-    }
+    // markdownTypographyScaled/markdownPadding/... are @Composable factory
+    // functions of the library, so they cannot be built inside remember {};
+    // they only allocate small value objects. The expensive/stateful pieces
+    // (parser, flavour, components) are remembered above/below.
+    val markdownTypography = markdownTypographyScaled(typography = MaterialTheme.typography)
     val components = remember {
         markdownComponents(checkbox = {
             MarkdownCheckBox(
@@ -85,13 +86,13 @@ fun MarkdownCustom(
             )
         })
     }
-    val padding = remember { markdownPadding() }
-    val dimens = remember { markdownDimens() }
+    val padding = markdownPadding()
+    val dimens = markdownDimens()
     val imageTransformer = remember { NoOpImageTransformerImpl() }
-    val annotator = remember { markdownAnnotator() }
-    val extendedSpans = remember { markdownExtendedSpans() }
-    val inlineContent = remember { markdownInlineContent() }
-    val animations = remember { markdownAnimations() }
+    val annotator = markdownAnnotator()
+    val extendedSpans = markdownExtendedSpans()
+    val inlineContent = markdownInlineContent()
+    val animations = markdownAnimations()
     val referenceLinkHandler = remember { ReferenceLinkHandlerImpl() }
 
     CompositionLocalProvider(
@@ -178,6 +179,7 @@ private fun TextStyle.scaled(scale: Float): TextStyle = copy(
 private fun TextUnit.scale(scale: Float): TextUnit =
     if (this.isSpecified) this * scale else this
 
+@Composable
 fun markdownTypographyScaled(
     typography: Typography,
     scale: Float = 0.85f

@@ -315,13 +315,14 @@ fun GenericTextField(
         vm.previousNote.fileExtension().isCode()
     }
     // a monospace font makes source code and config files readable
-    val textStyle = if (isCode) {
-        remember(typography) {
+    val codeTextStyle = remember(typography, isCode) {
+        if (isCode) {
             typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+        } else {
+            null
         }
-    } else {
-        LocalTextStyle.current
     }
+    val textStyle = codeTextStyle ?: LocalTextStyle.current
     val keyboardActions = remember(vm, onFinished) {
         KeyboardActions(
             onDone = { vm.save(onSuccess = onFinished) }
