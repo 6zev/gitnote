@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- text can be selected again: a long press showed the magnifier but the selection did not stick (only Paste/Select all, no Copy), because the selection was not written back into the controlled text field value. Only the clamped selection is written back, never the field's own copy of the text, so the caret still does not jump on long notes
+
 ## [26.12.1]
 
 ### Added
