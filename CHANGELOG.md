@@ -5,7 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12]
+
 ### Added
+
+- merge conflict resolution: a pull that conflicts no longer leaves sync stuck. The app lists the conflicted files, shows ours/theirs with a diff, and lets you keep one side, keep both (the other side becomes a conflict copy) or edit the result by hand, then completes the merge and pushes; aborting restores the state from before the pull. Committing and pushing are blocked while a conflict is unresolved
+- note history: view the commits of a note (following renames), read an old version, diff it against the current one and restore it as a new commit. Deleted notes can be listed and restored from the git history, without overwriting a file that now sits at the old path
+- credentials are encrypted with an Android Keystore key (AES-GCM) instead of being stored in plain preferences, with a one-time verified migration, and excluded from backup. Optional app lock with fingerprint or device PIN/password in Settings, re-locking after a minute in the background
 
 - wikilinks: `[[note]]`, `[[folder/note|alias]]` and `![[image]]` embeds in the preview, `[[` autocomplete in the editor, backlinks at the end of a note, and an offer to create a linked note that does not exist yet. Duplicate names resolve to the same folder first, then ask
 - tags: inline `#tag` (nested `#parent/child`) and YAML frontmatter tags are indexed; the drawer lists tags with note counts, tapping one (or typing `#tag` in search, or tapping a tag in a note) filters the grid
@@ -20,6 +26,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Changed
 
+- performance: grid/list cards only parse a capped markdown preview instead of the whole note, scrolling and typing no longer recompose the surrounding bars, search is debounced before running full-text search, paging is bounded, the editor undo history is capped, and preferences are cached instead of being read with `runBlocking` on the main thread
+- the debug and nightly GitHub Actions builds publish their APK to a rolling GitHub prerelease (`debug-latest` / `nightly`) instead of a workflow artifact
 - saving a note no longer waits for git: the commit is debounced and the push happens in the background
 - incremental index: only the files that changed since the last index are read again
 - grid and drawer queries use indexed `parentPath` / `fileName` columns instead of `LIKE 'path%'` scans and sql functions
