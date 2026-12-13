@@ -19,12 +19,17 @@ import kotlin.random.Random
 private const val TAG = "RepoDatabase"
 
 @Database(
-    entities = [NoteFolder::class, Note::class, NoteFts::class],
+    entities = [
+        NoteFolder::class, Note::class, NoteFts::class,
+        NoteTag::class, NoteLink::class,
+    ],
     // v3: Note got parentPath / fileName / fsModifiedTimeMillis / sizeBytes + indices.
+    // v4: Note got nameLower / firstImagePath, plus the NoteTags / NoteLinks
+    // derived tables for wikilinks, backlinks and tags.
     // The database is only a derived index of the git worktree: it is always
     // rebuildable from the files, so a destructive migration is safe here (the
     // callback below resets the commit marker, which triggers a full re-index).
-    version = 3
+    version = 4
 )
 abstract class RepoDatabase : RoomDatabase() {
 

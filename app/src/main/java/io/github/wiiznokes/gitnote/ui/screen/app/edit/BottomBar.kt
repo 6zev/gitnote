@@ -45,6 +45,8 @@ fun DefaultRow(
     isReadOnlyModeActive: Boolean,
     onOpenHistory: (String) -> Unit,
     leftContent: @Composable () -> Unit = {},
+    onAttachClick: (() -> Unit)? = null,
+    onPasteImageClick: (() -> Unit)? = null,
 ) {
 
     Box(
@@ -109,6 +111,28 @@ fun DefaultRow(
                     }
                 ) {
                     Text(text = stringResource(R.string.note_history))
+                }
+                if (!isReadOnlyModeActive && onAttachClick != null) {
+                    TextButton(
+                        modifier = Modifier.padding(10.dp),
+                        onClick = {
+                            bottomSheetExpanded.value = false
+                            onAttachClick()
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.attach_file))
+                    }
+                }
+                if (!isReadOnlyModeActive && onPasteImageClick != null) {
+                    TextButton(
+                        modifier = Modifier.padding(10.dp),
+                        onClick = {
+                            bottomSheetExpanded.value = false
+                            onPasteImageClick()
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.paste_image))
+                    }
                 }
 
             }

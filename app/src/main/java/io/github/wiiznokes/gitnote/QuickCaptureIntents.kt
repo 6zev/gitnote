@@ -3,6 +3,7 @@ package io.github.wiiznokes.gitnote
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.IntentCompat
 import java.time.LocalDate
 
 /**
@@ -23,6 +24,17 @@ sealed interface ExternalAction {
 
     /** Create a note in the inbox folder from shared text. */
     data class Share(val subject: String?, val text: String) : ExternalAction
+
+    /**
+     * Create an inbox note from shared files (images/documents), with the
+     * optional shared [text]. The URIs must be copied immediately: their
+     * read grant does not survive a restart.
+     */
+    data class ShareFiles(
+        val subject: String?,
+        val text: String,
+        val uris: List<Uri>,
+    ) : ExternalAction
 
     /** Replay queued share/daily requests (after setup / conflict fix). */
     data object ProcessPending : ExternalAction
@@ -76,7 +88,7 @@ object QuickCaptureIntents {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { ExternalAction.OpenNote(it) }
 
-            Intent.ACTION_SEND -> parseShare(intent)
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> parseShare(intent)
             Intent.ACTION_PROCESS_TEXT -> {
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
                     ?.toString()
@@ -94,15 +106,51 @@ object QuickCaptureIntents {
     private fun parseShare(intent: Intent): ExternalAction {
         val type = intent.type.orEmpty()
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        // attachments belong to a later package: say so instead of silently
-        // dropping the shared content
-        if (!type.startsWith("text/") || text.isNullOrBlank() ||
-            intent.hasExtra(Intent.EXTRA_STREAM)
-        ) {
-            return ExternalAction.UnsupportedShare
-        }
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
             ?.takeIf { it.isNotBlank() }
+
+        val uris = sharedUris(intent)
+        if (uris.isNotEmpty()) {
+            return ExternalAction.ShareFiles(
+                subject = subject,
+                text = text.orEmpty(),
+                uris = uris,
+            )
+        }
+
+        if (!type.startsWith("text/") || text.isNullOrBlank()) {
+            return ExternalAction.UnsupportedShare
+        }
         return ExternalAction.Share(subject = subject, text = text)
+    }
+
+    private fun sharedUris(intent: Intent): List<Uri> {
+        val uris = mutableListOf<Uri>()
+        when (intent.action) {
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(
+                    intent,
+                    Intent.EXTRA_STREAM,
+                    Uri::class.java,
+                )?.let { uris.addAll(it) }
+            }
+            else -> {
+                IntentCompat.getParcelableExtra(
+                    intent,
+                    Intent.EXTRA_STREAM,
+                    Uri::class.java,
+                )?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            // some apps only put the shared files in the clip data
+            val clip = intent.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i).uri?.let { uris.add(it) }
+                }
+            }
+        }
+        return uris.distinct()
     }
 }

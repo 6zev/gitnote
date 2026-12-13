@@ -335,6 +335,21 @@ fun SettingsScreen(
                     vm.update { vm.prefs.dailyTemplate.update(updated) }
                 }
             )
+
+            val assetsFolder by vm.prefs.assetsFolder.getAsState()
+            StringSettings(
+                title = stringResource(R.string.assets_folder),
+                subtitle = stringResource(
+                    R.string.assets_folder_subtitle,
+                    assetsFolder.ifEmpty {
+                        stringResource(R.string.repository_root)
+                    }
+                ),
+                stringValue = assetsFolder,
+                onChange = { updated ->
+                    updateFolder(updated) { vm.prefs.assetsFolder.update(it) }
+                }
+            )
         }
 
         SettingsSection(

@@ -65,7 +65,7 @@ object Indexer {
 
         suspend fun flushNotes() {
             if (pendingNotes.isEmpty()) return
-            dao.upsertNotes(ArrayList(pendingNotes))
+            dao.upsertNotesIndexed(ArrayList(pendingNotes))
             pendingNotes.clear()
         }
 

@@ -30,6 +30,8 @@ Because all apps which integrate git on Android either separate the note title f
 - [x] private repo (SSH and HTTPS)
 - [x] remote sync
 - [x] time based sort
+- [x] wikilinks, backlinks and tags (inline + frontmatter)
+- [x] attachments (images/files in an assets folder, share into the app)
 
 <p  style="text-align: center;">
   <img src="https://media.githubusercontent.com/media/wiiznokes/gitnote/master/assets/grid.png" width="32%"  alt="grid screen"/>

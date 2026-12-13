@@ -73,6 +73,7 @@ data class NoteFolder(
     indices = [
         Index(value = ["parentPath", "fileName"]),
         Index(value = ["parentPath", "lastModifiedTimeMillis"]),
+        Index(value = ["nameLower"]),
     ],
 )
 @Parcelize
@@ -97,6 +98,19 @@ data class Note(
      * File size in bytes, -1 = unknown (will be read).
      */
     val sizeBytes: Long = -1L,
+    /**
+     * Lowercase name without extension: the wikilink resolution key, indexed
+     * so `[[Name]]` and backlink lookups do not scan every note.
+     */
+    val nameLower: String = relativePath.substringAfterLast("/")
+        .substringBeforeLast('.', missingDelimiterValue = relativePath.substringAfterLast('/'))
+        .lowercase(),
+    /**
+     * Repository-relative path of the first local image referenced by the
+     * note ("" = none), computed when the note is indexed so grid/list
+     * thumbnails never parse the content.
+     */
+    val firstImagePath: String = "",
 ) : Parcelable, Serializable {
 
     companion object {
@@ -118,6 +132,12 @@ data class Note(
                 fileName = cleanRelativePath.substringAfterLast("/"),
                 fsModifiedTimeMillis = fsModifiedTimeMillis,
                 sizeBytes = sizeBytes,
+                nameLower = cleanRelativePath.substringAfterLast("/")
+                    .substringBeforeLast(
+                        '.',
+                        missingDelimiterValue = cleanRelativePath.substringAfterLast('/')
+                    )
+                    .lowercase(),
             )
         }
     }
@@ -176,4 +196,41 @@ data class Note(
 data class NoteFts(
     val relativePath: String,
     val content: String
+)
+
+/**
+ * One tag of one note, derived from the note content (inline `#tag` and
+ * frontmatter) by the indexer. [tag] is normalized: lowercase, no `#`,
+ * nested tags kept whole (`parent/child`).
+ */
+@Entity(
+    tableName = "NoteTags",
+    primaryKeys = ["notePath", "tag"],
+    indices = [Index(value = ["tag"])],
+)
+data class NoteTag(
+    val notePath: String,
+    val tag: String,
+)
+
+/**
+ * One outgoing wikilink (or relative markdown link to a note) of one note,
+ * derived from the content by the indexer. The target is stored unresolved
+ * ([targetName] = lowercase name key, [targetHint] = lowercase path key
+ * when the author wrote a folder) and resolved at query time, so renaming
+ * the target note updates backlinks without re-indexing every source.
+ */
+@Entity(
+    tableName = "NoteLinks",
+    primaryKeys = ["sourcePath", "rawTarget"],
+    indices = [
+        Index(value = ["targetName"]),
+        Index(value = ["targetHint"]),
+    ],
+)
+data class NoteLink(
+    val sourcePath: String,
+    val rawTarget: String,
+    val targetName: String,
+    val targetHint: String?,
 )

@@ -3,4 +3,6 @@
     <!-- encrypted credentials: the Keystore key does not survive a restore,
          and ciphertext has no business in a backup -->
     <exclude domain="file" path="datastore/secrets.preferences_pb"/>
+        <!-- staged shared files: transient, and not ours to back up -->
+        <exclude domain="file" path="pending-attachments/"/>
 </full-backup-content>

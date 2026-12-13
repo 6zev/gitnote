@@ -294,7 +294,7 @@ class StorageManager {
     suspend fun updateNote(new: Note, previous: Note): Result<Unit> = update(
         commitMessage = "gitnote modified ${previous.relativePath}"
     ) {
-        dao.removeNote(previous)
+        dao.removeNoteIndexed(previous)
 
         val rootPath = prefs.repoPath()
         val previousFile = previous.toFileFs(rootPath)
@@ -322,7 +322,7 @@ class StorageManager {
         // the grid resolves the notes of a folder through the folder tree, so
         // every ancestor folder of the new path must exist in the database
         dao.ensureNoteFoldersFor(listOf(new.relativePath))
-        dao.insertNote(new.withFsMetadata(rootPath))
+        dao.insertNoteIndexed(new.withFsMetadata(rootPath))
 
         success(Unit)
     }
@@ -348,7 +348,7 @@ class StorageManager {
         }
 
         dao.ensureNoteFoldersFor(listOf(note.relativePath))
-        dao.insertNote(note.withFsMetadata(rootPath))
+        dao.insertNoteIndexed(note.withFsMetadata(rootPath))
 
         success(Unit)
     }
@@ -357,7 +357,7 @@ class StorageManager {
     suspend fun deleteNote(note: Note): Result<Unit> = update(
         commitMessage = "gitnote deleted ${note.relativePath}"
     ) {
-        dao.removeNote(note)
+        dao.removeNoteIndexed(note)
 
         val file = note.toFileFs(prefs.repoPath())
         file.delete().onFailure {
@@ -373,7 +373,7 @@ class StorageManager {
     ) {
         // optimization because we only see the db state on screen
         notes.forEach { note ->
-            dao.removeNote(note)
+            dao.removeNoteIndexed(note)
         }
 
         val repoPath = prefs.repoPath()
@@ -566,6 +566,110 @@ class StorageManager {
     private suspend fun dailyFolder(): String =
         validateRelativeFolder(prefs.dailyFolder.get()) ?: DEFAULT_DAILY_FOLDER
 
+    suspend fun assetsFolder(): String =
+        validateRelativeFolder(prefs.assetsFolder.get()) ?: DEFAULT_ASSETS_FOLDER
+
+    /* ------------------------------------------------------------------ */
+    /*  wikilinks / backlinks / attachments                                */
+    /* ------------------------------------------------------------------ */
+
+    /** Resolve a `[[target]]` written in [sourcePath] against the index. */
+    suspend fun resolveWikiLink(target: String, sourcePath: String): WikiResolution {
+        val candidates = dao.notePathsByNameLower(noteNameKey(target))
+        return resolveWikiTarget(target, sourcePath, candidates)
+    }
+
+    /**
+     * Notes linking to [relativePath], resolved with the same rules as
+     * [resolveWikiLink]: a link only counts when it actually resolves to
+     * this note (same-folder and explicit-path rules included), so two
+     * notes sharing a name do not steal each other's backlinks.
+     */
+    suspend fun backlinks(relativePath: String): List<Note> {
+        val links = dao.linksTargeting(
+            nameKey = noteNameKey(relativePath),
+            pathKey = notePathKey(relativePath),
+        )
+        if (links.isEmpty()) return emptyList()
+        val candidates = dao.notePathsByNameLower(noteNameKey(relativePath))
+        val sourcePaths = links
+            .filter { link ->
+                link.sourcePath != relativePath &&
+                    (resolveWikiTarget(link.rawTarget, link.sourcePath, candidates)
+                        as? WikiResolution.Resolved)?.relativePath == relativePath
+            }
+            .map { it.sourcePath }
+            .distinct()
+        return sourcePaths.mapNotNull { dao.getNote(it) }
+            .sortedByDescending { it.lastModifiedTimeMillis }
+    }
+
+    /**
+     * Create the note an unresolved wikilink points at (next to the source
+     * note, or at the written folder path) and return it. Never overwrites:
+     * an existing file at that path is adopted/opened instead.
+     */
+    suspend fun createNoteFromWikiTarget(
+        target: String,
+        sourcePath: String,
+    ): Result<Note> = locker.withLock {
+        if (isMergeInProgress()) {
+            refreshConflictState()
+            return@withLock failure(MergeConflictPendingException())
+        }
+        val repoPath = prefs.repoPath()
+        val path = unresolvedWikiNotePath(target, sourcePath, defaultExtension())
+
+        dao.getNote(path)?.let { return@withLock success(it) }
+        val file = File(repoPath, path)
+        if (file.exists()) {
+            val note = Note.new(relativePath = path, content = file.readText())
+            dao.ensureNoteFoldersFor(listOf(path))
+            dao.insertNoteIndexed(note.withFsMetadata(repoPath))
+            scheduleCommit("gitnote created $path")
+            return@withLock success(note.withFsMetadata(repoPath))
+        }
+
+        val title = path.substringAfterLast('/')
+            .substringBeforeLast('.', missingDelimiterValue = path.substringAfterLast('/'))
+        val note = Note.new(relativePath = path, content = "# $title\n\n")
+        writeNewNoteLocked(repoPath, note).onFailure {
+            return@withLock failure(it)
+        }
+        scheduleCommit("gitnote created $path")
+        success(note.withFsMetadata(repoPath))
+    }
+
+    /**
+     * Store attachment files in the assets folder (deduplicated by content)
+     * and return them so the editor can insert the markdown references.
+     * Blocked while a merge conflict is unresolved, like every other write.
+     */
+    suspend fun addAttachments(
+        sources: List<AttachmentSource>,
+    ): Result<List<StoredAttachment>> = locker.withLock {
+        if (isMergeInProgress()) {
+            refreshConflictState()
+            return@withLock failure(MergeConflictPendingException())
+        }
+        try {
+            val repoPath = prefs.repoPath()
+            val folder = assetsFolder()
+            val stored = sources.map { source ->
+                storeAttachment(repoPath, folder, source)
+            }
+            if (stored.any { !it.deduplicated }) {
+                scheduleCommit(
+                    "gitnote added ${stored.size} attachment(s)"
+                )
+            }
+            success(stored)
+        } catch (e: Exception) {
+            Log.e(TAG, "can't store attachments: ${e.message}")
+            failure(e)
+        }
+    }
+
     /**
      * Create a note from shared text in the inbox folder. The title comes
      * from the subject / first line / link, an existing note is never
@@ -622,6 +726,106 @@ class StorageManager {
     }
 
     /**
+     * Create an inbox note from shared files (plus optional shared text):
+     * the files move from the staging area into the assets folder
+     * (deduplicated), the note embeds/links them with paths relative to the
+     * inbox folder, and the staging copies are deleted on success. Conflict
+     * handling matches [createSharedNote]: while a merge is unresolved the
+     * request stays in the pending queue and nothing is written to the repo.
+     */
+    suspend fun createSharedNoteWithAttachments(
+        subject: String?,
+        text: String,
+        attachments: List<PendingAttachment>,
+        enqueueIfConflict: Boolean = true,
+    ): Result<Note> = locker.withLock {
+        if (isMergeInProgress()) {
+            if (enqueueIfConflict) {
+                enqueuePendingCaptureLocked(
+                    PendingCapture(
+                        id = UUID.randomUUID().toString(),
+                        type = PendingCaptureType.ShareFiles,
+                        subject = subject.orEmpty(),
+                        text = text,
+                        date = "",
+                        createdAtMillis = System.currentTimeMillis(),
+                        attachments = attachments,
+                    )
+                )
+            }
+            refreshConflictState()
+            return@withLock failure(MergeConflictPendingException())
+        }
+
+        val context = MyApp.appModule.context
+        val stagingRoot = AttachmentImporter.stagingRoot(context)
+        val sources = attachments.mapNotNull { attachment ->
+            val staged = File(stagingRoot, attachment.stagingPath)
+            if (!staged.isFile) {
+                Log.e(TAG, "staged attachment missing: ${attachment.stagingPath}")
+                null
+            } else {
+                AttachmentSource(
+                    file = staged,
+                    displayName = attachment.displayName,
+                    mimeType = attachment.mimeType,
+                    sizeBytes = attachment.sizeBytes,
+                )
+            }
+        }
+        if (sources.isEmpty()) {
+            return@withLock failure(Exception("shared files are no longer available"))
+        }
+
+        try {
+            val repoPath = prefs.repoPath()
+            val folder = inboxFolder()
+            val stored = sources.map { source ->
+                storeAttachment(repoPath, assetsFolder(), source)
+            }
+
+            val title = when {
+                subject.isNullOrBlank() && text.isBlank() ->
+                    sanitizeNoteTitle(
+                        stored.first().relativePath.substringAfterLast('/')
+                            .substringBeforeLast(
+                                '.',
+                                missingDelimiterValue = stored.first().relativePath
+                                    .substringAfterLast('/')
+                            ),
+                        fallback = "Shared file",
+                    )
+                else -> shareNoteTitle(subject, text)
+            }
+            val taken = dao.allNotePaths().mapTo(HashSet()) { it.lowercase() }
+            val path = uniqueNotePath(folder, title, defaultExtension()) { candidate ->
+                candidate.lowercase() in taken || File(repoPath, candidate).exists()
+            }
+
+            val references = stored.joinToString("\n\n") { attachment ->
+                attachmentMarkdown(folder, attachment)
+            }
+            val body = if (text.isBlank() && subject.isNullOrBlank()) {
+                "# $title\n\n$references\n"
+            } else {
+                shareNoteContent(subject, text) + "\n" + references + "\n"
+            }
+
+            val note = Note.new(relativePath = path, content = body)
+            writeNewNoteLocked(repoPath, note).onFailure {
+                return@withLock failure(it)
+            }
+            // the bytes now live in the repository: staging copies can go
+            sources.forEach { it.file.delete() }
+            scheduleCommit("gitnote created $path from share")
+            success(note.withFsMetadata(repoPath))
+        } catch (e: Exception) {
+            Log.e(TAG, "can't create shared note with attachments: ${e.message}")
+            failure(e)
+        }
+    }
+
+    /**
      * Open today's (or [date]'s) daily note, creating it from the template
      * when it does not exist yet. Serialized by [locker], so tapping the
      * widget / FAB repeatedly cannot create duplicates. Conflict handling
@@ -665,7 +869,7 @@ class StorageManager {
             // index has not caught up): adopt it instead of overwriting
             val note = Note.new(relativePath = path, content = file.readText())
             dao.ensureNoteFoldersFor(listOf(path))
-            dao.insertNote(note.withFsMetadata(repoPath))
+            dao.insertNoteIndexed(note.withFsMetadata(repoPath))
             scheduleCommit("gitnote created $path")
             return@withLock success(note.withFsMetadata(repoPath))
         }
@@ -692,7 +896,7 @@ class StorageManager {
             }
             file.writeText(note.content)
             dao.ensureNoteFoldersFor(listOf(note.relativePath))
-            dao.insertNote(note.withFsMetadata(repoPath))
+            dao.insertNoteIndexed(note.withFsMetadata(repoPath))
             success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "can't create ${note.relativePath}: ${e.message}")
@@ -738,6 +942,13 @@ class StorageManager {
                 PendingCaptureType.Share -> createSharedNote(
                     subject = capture.subject.ifEmpty { null },
                     text = capture.text,
+                    enqueueIfConflict = false,
+                )
+
+                PendingCaptureType.ShareFiles -> createSharedNoteWithAttachments(
+                    subject = capture.subject.ifEmpty { null },
+                    text = capture.text,
+                    attachments = capture.attachments,
                     enqueueIfConflict = false,
                 )
 
@@ -928,7 +1139,7 @@ class StorageManager {
         dao.ensureNoteFoldersFor(listOf(path))
         val existing = dao.getNote(path)
         val note = (existing ?: Note.new(relativePath = path)).copy(content = content)
-        dao.insertNote(note.withFsMetadata(rootPath))
+        dao.insertNoteIndexed(note.withFsMetadata(rootPath))
 
         success(Unit)
     }

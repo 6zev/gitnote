@@ -7,6 +7,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- wikilinks: `[[note]]`, `[[folder/note|alias]]` and `![[image]]` embeds in the preview, `[[` autocomplete in the editor, backlinks at the end of a note, and an offer to create a linked note that does not exist yet. Duplicate names resolve to the same folder first, then ask
+- tags: inline `#tag` (nested `#parent/child`) and YAML frontmatter tags are indexed; the drawer lists tags with note counts, tapping one (or typing `#tag` in search, or tapping a tag in a note) filters the grid
+- attachments: attach images/files from the editor (picker or clipboard paste) or share them into the app (including several images at once); files are stored in a configurable assets folder, deduplicated by content, referenced with relative markdown paths, previewed/thumbnail-ed with downsampled decoding, and files above 25 MB need a confirmation. Shared files are copied immediately and kept pending before setup or during a merge conflict, like shared text
 - quick capture: home-screen widget (new note, daily note, most recent note), launcher shortcuts, and sharing text/links into an inbox folder (also from the text selection menu). A capture made before setup or during a merge conflict is kept and saved once the repository can be written again
 - daily notes: open or create today's note (yyyy-MM-dd) from the grid, the widget or a shortcut, with a configurable folder and template (`{{date}}` placeholder). Inbox/daily folders are configurable in Settings and validated to stay inside the repository
 - change the extension of a note (.md / .txt / .adoc / .asciidoc) from the edit screen

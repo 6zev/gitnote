@@ -2,6 +2,7 @@ package io.github.wiiznokes.gitnote.data
 
 import android.content.Context
 import io.github.wiiznokes.gitnote.MyApp
+import io.github.wiiznokes.gitnote.manager.DEFAULT_ASSETS_FOLDER
 import io.github.wiiznokes.gitnote.manager.DEFAULT_DAILY_FOLDER
 import io.github.wiiznokes.gitnote.manager.DEFAULT_DAILY_TEMPLATE
 import io.github.wiiznokes.gitnote.manager.DEFAULT_INBOX_FOLDER
@@ -261,6 +262,9 @@ class AppPreferences(
     val inboxFolder = stringPreference("inboxFolder", DEFAULT_INBOX_FOLDER)
     val dailyFolder = stringPreference("dailyFolder", DEFAULT_DAILY_FOLDER)
     val dailyTemplate = stringPreference("dailyTemplate", DEFAULT_DAILY_TEMPLATE)
+
+    /** Folder (relative to the repo root) holding note attachments. */
+    val assetsFolder = stringPreference("assetsFolder", DEFAULT_ASSETS_FOLDER)
 
     /**
      * Share / daily-note requests waiting for a usable repository (setup not
