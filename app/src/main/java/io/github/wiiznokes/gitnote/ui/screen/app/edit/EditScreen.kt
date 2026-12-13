@@ -628,8 +628,7 @@ fun GenericTextField(
 @Composable
 private fun WikiLinkAutocomplete(vm: MarkDownVM) {
     val content = vm.content.value
-    // the live caret: content.selection only moves on text changes, so that
-    // a long-press selection is never fed back into the field (see TextVM)
+    // the live caret as last reported by the field (see TextVM)
     val cursor = vm.selection.value.start
     val context = wikiQueryAtCursor(content.text, cursor)
         ?: return

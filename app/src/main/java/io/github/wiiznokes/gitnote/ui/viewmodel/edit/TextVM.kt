@@ -66,15 +66,15 @@ open class TextVM() : ViewModel() {
     /**
      * The caret/selection most recently reported by the text field.
      *
-     * This is deliberately kept apart from [content]: feeding a
-     * selection-only change (a tap, a long press to select a word before
-     * copying, dragging a selection handle) back into the `TextField` as a
-     * new value makes Compose reconcile it against its internal buffer, and
-     * on a long note that reconciliation can drop the caret at the end of
-     * the note and scroll there. The field already owns the selection it
-     * just reported, so [content] is only replaced when the text itself
-     * changes; this state is what formatting, insert-at-cursor and the
-     * wikilink autocomplete read.
+     * Kept in its own state for formatting, insert-at-cursor and the
+     * wikilink autocomplete, and mirrored into [content] on every
+     * selection-only change: the field is controlled by [content], so a
+     * selection that is not written back into the value is reset by
+     * Compose to the value's (collapsed) selection — a long press then
+     * shows the magnifier and a Paste/Select-all toolbar, but nothing
+     * stays selected and there is no Copy. What must never be written
+     * back is the field's own copy of the text (see
+     * [handleSelectionOnlyChange]).
      */
     private val _selection = mutableStateOf(TextRange(0))
     val selection: State<TextRange> get() = _selection
@@ -226,15 +226,22 @@ open class TextVM() : ViewModel() {
     }
 
     /**
-     * Record a change that only moved the caret/selection, without touching
-     * [content] (see [selection]). Returns true when [v] was such a change.
+     * Record a change that only moved the caret/selection. Returns true
+     * when [v] was such a change.
+     *
+     * Only the selection is taken from [v], clamped onto the current text,
+     * and written back into [content] with `copy` so the controlled field
+     * keeps it (see [selection]). The text of [v] itself is never adopted:
+     * it can be the field's older internal copy, and taking it as an edit
+     * rewrote the note and threw the caret to the end of a long note.
      *
      * The text is compared against both the current note and the last text
-     * the field itself reported: after a transformation the field can report
-     * a long-press selection against its older internal copy, and treating
-     * that as an edit rewrote the note and threw the caret to the end.
-     * Length first: typing/deleting changes it, so the full-text comparison
-     * (O(note size) per keystroke) is usually skipped.
+     * the field itself reported: after a transformation (the markdown
+     * smart editor rewriting a list prefix) the field can report a
+     * long-press selection against its pre-transformation copy, which is
+     * still selection-only, not an edit. Length first: typing/deleting
+     * changes it, so the full-text comparison (O(note size) per keystroke)
+     * is usually skipped.
      */
     protected fun handleSelectionOnlyChange(v: TextFieldValue): Boolean {
         val current = _content.value
@@ -248,6 +255,12 @@ open class TextVM() : ViewModel() {
             end = v.selection.end.coerceIn(0, current.text.length),
         )
         composition = if (sameAsCurrent) v.composition else null
+        if (current.selection != _selection.value || current.composition != composition) {
+            _content.value = current.copy(
+                selection = _selection.value,
+                composition = composition,
+            )
+        }
 
         // undoing back to this point should land where the user left the
         // caret, not where the text was first loaded
