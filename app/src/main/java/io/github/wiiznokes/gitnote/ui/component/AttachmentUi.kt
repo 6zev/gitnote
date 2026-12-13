@@ -40,6 +40,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.mikepenz.markdown.model.ImageData
+import com.mikepenz.markdown.model.ImageWidth
 import com.mikepenz.markdown.model.ImageTransformer
 import com.mikepenz.markdown.model.PlaceholderConfig
 import io.github.wiiznokes.gitnote.MyApp
@@ -164,10 +165,14 @@ class LocalImageTransformer(
     override fun intrinsicSize(painter: Painter): Size = painter.intrinsicSize
 
     override fun placeholderConfig(
+        link: String,
         density: Density,
         containerSize: Size,
-        intrinsicImageSize: Size,
+        imageWidth: ImageWidth,
+        imageSize: Size,
+        imageSizeChanged: ((String, Size) -> Unit)?,
     ): PlaceholderConfig {
+        val intrinsicImageSize = imageSize
         val width = if (containerSize.width.isFinite() && containerSize.width > 0) {
             containerSize.width
         } else {

@@ -264,16 +264,20 @@ fun decodePendingCaptures(encoded: String): List<PendingCapture> {
         if (field == null) return emptyList()
         val blob = dec(field) ?: return null
         if (blob.isEmpty()) return emptyList()
-        return blob.lineSequence().map { line ->
+        val attachments = mutableListOf<PendingAttachment>()
+        for (line in blob.lineSequence()) {
             val parts = line.split('\t')
             if (parts.size != 4) return null
-            PendingAttachment(
-                stagingPath = dec(parts[0]) ?: return null,
-                displayName = dec(parts[1]) ?: return null,
-                mimeType = dec(parts[2])?.takeIf { it.isNotEmpty() },
-                sizeBytes = parts[3].toLongOrNull() ?: return null,
+            attachments.add(
+                PendingAttachment(
+                    stagingPath = dec(parts[0]) ?: return null,
+                    displayName = dec(parts[1]) ?: return null,
+                    mimeType = dec(parts[2])?.takeIf { it.isNotEmpty() },
+                    sizeBytes = parts[3].toLongOrNull() ?: return null,
+                )
             )
-        }.toList()
+        }
+        return attachments
     }
 
     return encoded.lineSequence().mapNotNull { line ->

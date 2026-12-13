@@ -210,6 +210,9 @@ fun AppScreen(
                     }
                 }
 
+                // shared files are copied + queued by MainActivity before
+                // they reach navigation; replaying the queue handles them
+                is ExternalAction.ShareFiles -> processPendingCaptures()
                 ExternalAction.ProcessPending -> processPendingCaptures()
                 ExternalAction.UnsupportedShare -> toast(R.string.share_unsupported)
             }
