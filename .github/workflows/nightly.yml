@@ -2,21 +2,17 @@ name: Nightly Build
 
 on:
   workflow_dispatch:
-    inputs:
-      release:
-        description: "Should release"
-        type: boolean
-        required: false
-        default: true
   # push:
   #   branches:
   #     - master
   #   paths-ignore:
   #     - "*.md"
 
+# Rolling prerelease: serialize runs so two dispatches cannot race on
+# deleting/recreating the nightly tag and release.
 concurrency:
-  group: ${{ github.sha }}-${{ github.workflow }}-nightly
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-nightly
+  cancel-in-progress: false
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -86,23 +82,15 @@ jobs:
           # https://stackoverflow.com/questions/71458189/github-action-workflow-call-does-not-use-up-to-date-input-values
           mv app/build/outputs/apk/nightly/app-nightly.apk packages/gitnote-nightly.apk
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: gitnote-nightly
-          path: packages/*
-          if-no-files-found: error
-
-      - name: Publish release
-        if: ${{ github.event.inputs.release == 'true' }}
+      - name: Publish rolling nightly prerelease
         run: |
-          # delete previous nightly release
+          # delete the previous rolling release (the tag is force-moved below)
           gh release delete nightly --yes || true
-          git push --delete origin nightly || true
 
-          git tag nightly
-          git push origin --tags
+          git tag -f nightly "$GITHUB_SHA"
+          git push origin refs/tags/nightly --force
 
           # https://cli.github.com/manual/gh_release_create
           gh release create nightly --title "nightly" \
-            --verify-tag --prerelease --generate-notes --target $GITHUB_SHA \
-            ./packages/*
+            --verify-tag --prerelease --generate-notes --target "$GITHUB_SHA" \
+            ./packages/gitnote-nightly.apk

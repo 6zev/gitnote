@@ -10,6 +10,11 @@ import kotlin.math.max
 
 private const val TAG = "markdownSmartEditor"
 
+// compiled once: Regex construction is comparatively expensive and these
+// run on every Enter in a list / every toolbar list action
+private val listItemRegex = Regex("""^(\s*)(?:(-)|(\*)|(\d+)\.)\s(?:\[([ xX])]\s)?(.+)?""")
+private val paddingRegex = Regex("^\\s+")
+
 fun markdownSmartEditor(
     prev: TextFieldValue,
     v: TextFieldValue
@@ -147,8 +152,7 @@ data class ListItemInfo(
         }
 
         fun parse(line: String): ListItemInfo? {
-            val regex = Regex("""^(\s*)(?:(-)|(\*)|(\d+)\.)\s(?:\[([ xX])]\s)?(.+)?""")
-            val match = regex.matchEntire(line) ?: return null
+            val match = listItemRegex.matchEntire(line) ?: return null
 
             val padding = match.groups[1]?.value ?: throw Exception("padding null: $line")
 
@@ -228,7 +232,7 @@ data class ListItemInfo(
 
 
 fun getPadding(line: String): String? {
-    val match = Regex("^\\s+").find(line)
+    val match = paddingRegex.find(line)
     return match?.value
 }
 
@@ -427,7 +431,10 @@ private fun multiLinePrefixModifier(
         if (f1(line)) break
     }
 
-    var res = v.text.substring(0, start)
+    // StringBuilder: `res += line` in a loop copies the whole note again
+    // for every selected line (select-all + list button was O(n^2))
+    val res = StringBuilder(v.text.length + lines.size * 4)
+    res.append(v.text, 0, start)
 
     var deltaAll = 0
     var deltaFirstLine = 0
@@ -439,17 +446,16 @@ private fun multiLinePrefixModifier(
             deltaFirstLine = delta
         }
         deltaAll += delta
-        res += if (line.index == lines.size - 1) {
-            newLine
-        } else {
-            "$newLine\n"
+        res.append(newLine)
+        if (line.index != lines.size - 1) {
+            res.append('\n')
         }
     }
 
-    res += v.text.substring(end, v.text.length)
+    res.append(v.text, end, v.text.length)
 
     return v.copy(
-        text = res,
+        text = res.toString(),
         selection = if (v.selection.reversed) TextRange(
             start = (v.selection.start + deltaAll).max(start),
             end = (v.selection.end + deltaFirstLine).max(start),

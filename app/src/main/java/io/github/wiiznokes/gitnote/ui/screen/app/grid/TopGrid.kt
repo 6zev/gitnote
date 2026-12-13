@@ -48,6 +48,8 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -93,7 +95,7 @@ private val ButtonSize = 35.dp
 @Composable
 fun TopBar(
     padding: PaddingValues,
-    offset: Float,
+    offset: FloatState,
     selectedNotesNumber: Int,
     drawerState: DrawerState,
     onSettingsClick: () -> Unit,
@@ -147,7 +149,7 @@ fun TopBar(
 @Composable
 private fun SearchBar(
     padding: PaddingValues,
-    offset: Float,
+    offset: FloatState,
     drawerState: DrawerState,
     onSettingsClick: () -> Unit,
     searchFocusRequester: FocusRequester,
@@ -192,7 +194,7 @@ private fun SearchBar(
             .padding(padding)
             .padding(horizontal = 10.dp)
             .padding(top = 15.dp)
-            .offset { IntOffset(x = 0, y = offset.roundToInt()) }
+            .offset { IntOffset(x = 0, y = offset.floatValue.roundToInt()) }
             .focusRequester(searchFocusRequester),
         value = queryTextField.value,
         onValueChange = {
@@ -434,7 +436,9 @@ private fun SyncStateIcon(
             )
         )
 
-        modifier = modifier.alpha(alpha.value)
+        // read the animated value in the draw phase, not in composition:
+        // alpha() here recomposed the icon subtree on every frame
+        modifier = modifier.graphicsLayer { this.alpha = alpha.value }
     }
 
     val tooltipState = rememberTooltipState(isPersistent = true)
@@ -517,7 +521,7 @@ private fun SyncStateIcon(
 private fun TopBarPreview() {
     TopBar(
         padding = PaddingValues(),
-        offset = 0f,
+        offset = remember { mutableFloatStateOf(0f) },
         drawerState = rememberDrawerState(DrawerValue.Closed),
         onSettingsClick = {},
         searchFocusRequester = remember { FocusRequester() },

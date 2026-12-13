@@ -2,6 +2,7 @@ package io.github.wiiznokes.gitnote.ui.screen.app.grid
 
 import android.annotation.SuppressLint
 import android.util.Log
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +75,7 @@ import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
 import io.github.wiiznokes.gitnote.ui.model.GridNote
 import io.github.wiiznokes.gitnote.ui.model.NoteViewType
+import io.github.wiiznokes.gitnote.ui.model.notePreviewContent
 import io.github.wiiznokes.gitnote.ui.screen.app.DrawerScreen
 import io.github.wiiznokes.gitnote.ui.viewmodel.GridViewModel
 
@@ -101,8 +102,8 @@ fun GridScreen(
         ModalDrawerSheet {
             DrawerScreen(
                 drawerState = drawerState,
-                currentNoteFolderRelativePath = vm.currentNoteFolderRelativePath.collectAsState().value,
-                drawerFolders = vm.drawerFolders.collectAsState().value,
+                currentNoteFolderRelativePath = vm.currentNoteFolderRelativePath.collectAsStateWithLifecycle().value,
+                drawerFolders = vm.drawerFolders.collectAsStateWithLifecycle().value,
                 openFolder = vm::openFolder,
                 deleteFolder = vm::deleteFolder,
                 createNoteFolder = vm::createNoteFolder,
@@ -110,7 +111,7 @@ fun GridScreen(
         }
     }) {
 
-        val selectedNotes by vm.selectedNotes.collectAsState()
+        val selectedNotes by vm.selectedNotes.collectAsStateWithLifecycle()
 
         if (selectedNotes.isNotEmpty()) {
             BackHandler {
@@ -132,7 +133,9 @@ fun GridScreen(
                 if (selectedNotes.isEmpty()) {
                     FloatingActionButtons(
                         vm = vm,
-                        offset = offset.floatValue,
+                        // pass the state, not its value: reading it here would
+                        // recompose the whole screen on every scroll delta
+                        offset = offset,
                         onEditClick = onEditClick,
                     )
                 }
@@ -154,7 +157,7 @@ fun GridScreen(
             )
 
             TopBar(
-                offset = offset.floatValue,
+                offset = offset,
                 selectedNotesNumber = selectedNotes.size,
                 drawerState = drawerState,
                 onSettingsClick = onSettingsClick,
@@ -163,11 +166,11 @@ fun GridScreen(
                 onReloadDatabase = {
                     vm.reloadDatabase()
                 },
-                query = vm.query.collectAsState().value,
+                query = vm.query.collectAsStateWithLifecycle().value,
                 clearQuery = vm::clearQuery,
                 search = vm::search,
-                noteViewType = vm.prefs.noteViewType.getAsState().value,
-                syncState = vm.syncState.collectAsState().value,
+                noteViewType = noteViewType,
+                syncState = vm.syncState.collectAsStateWithLifecycle().value,
                 consumeOkSyncState = vm::consumeOkSyncState,
                 isReadOnlyModeActive = vm.prefs.isReadOnlyModeActive.getAsState().value,
                 updateSettings = vm::updateSettings,
@@ -195,7 +198,29 @@ private fun GridView(
     noteViewType: NoteViewType,
 ) {
     val gridNotes = vm.gridNotes.collectAsLazyPagingItems()
-    val query = vm.query.collectAsState()
+    val query = vm.query.collectAsStateWithLifecycle()
+    val currentNoteFolderRelativePath by vm.currentNoteFolderRelativePath.collectAsStateWithLifecycle()
+
+    val selectionActive = selectedNotes.isNotEmpty()
+
+    // Stable callbacks so the note items can skip recomposition: passing the
+    // view model or the selected-notes list down made every visible card
+    // recompose whenever the selection (or anything above) changed.
+    val onNoteClick = remember(vm, onEditClick, selectionActive) {
+        { gridNote: GridNote ->
+            if (!selectionActive) {
+                onEditClick(gridNote.note, EditType.Update)
+            } else {
+                vm.selectNote(gridNote.note, add = !gridNote.selected)
+            }
+        }
+    }
+    val onDeleteNote = remember(vm) {
+        { note: Note -> vm.deleteNote(note) }
+    }
+    val onSelectNote = remember(vm) {
+        { note: Note -> vm.selectNote(note, add = true) }
+    }
 
 
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
@@ -221,16 +246,19 @@ private fun GridView(
                 val gridState = rememberLazyStaggeredGridState()
 
                 LaunchedEffect(query.value) {
-                    gridState.animateScrollToItem(index = 0)
+                    gridState.scrollToItem(index = 0)
                 }
 
                 GridNotesView(
                     gridNotes = gridNotes,
                     gridState = gridState,
                     modifier = commonModifier,
-                    selectedNotes = selectedNotes,
+                    selectionActive = selectionActive,
                     showFullPathOfNotes = showFullPathOfNotes.value,
-                    onEditClick = onEditClick,
+                    currentNoteFolderRelativePath = currentNoteFolderRelativePath,
+                    onNoteClick = onNoteClick,
+                    onDeleteNote = onDeleteNote,
+                    onSelectNote = onSelectNote,
                     vm = vm,
                 )
             }
@@ -239,17 +267,18 @@ private fun GridView(
                 val listState = rememberLazyListState()
 
                 LaunchedEffect(query.value) {
-                    listState.animateScrollToItem(index = 0)
+                    listState.scrollToItem(index = 0)
                 }
 
                 NoteListView(
                     gridNotes = gridNotes,
                     listState = listState,
                     modifier = commonModifier,
-                    selectedNotes = selectedNotes,
-                    showFullPathOfNotes = showFullPathOfNotes.value,
-                    onEditClick = onEditClick,
-                    vm = vm,
+                    selectionActive = selectionActive,
+                    currentNoteFolderRelativePath = currentNoteFolderRelativePath,
+                    onNoteClick = onNoteClick,
+                    onDeleteNote = onDeleteNote,
+                    onSelectNote = onSelectNote,
                 )
             }
         }
@@ -275,9 +304,12 @@ private fun GridNotesView(
     gridNotes: LazyPagingItems<GridNote>,
     gridState: LazyStaggeredGridState,
     modifier: Modifier = Modifier,
-    selectedNotes: List<Note>,
+    selectionActive: Boolean,
     showFullPathOfNotes: Boolean,
-    onEditClick: (Note, EditType) -> Unit,
+    currentNoteFolderRelativePath: String,
+    onNoteClick: (GridNote) -> Unit,
+    onDeleteNote: (Note) -> Unit,
+    onSelectNote: (Note) -> Unit,
     vm: GridViewModel,
 ) {
 
@@ -297,17 +329,47 @@ private fun GridNotesView(
 
         items(
             count = gridNotes.itemCount,
-            key = gridNotes.itemKey { it.note.id }
+            key = gridNotes.itemKey { it.note.id },
+            contentType = { "note" }
         ) { index ->
             val gridNote = gridNotes[index] ?: return@items
 
+            // Note.equals only compares the id, so title/preview are passed
+            // as plain params: otherwise a skippable card would keep showing
+            // the old content after the note is edited.
+            val title = remember(
+                gridNote.note.relativePath,
+                gridNote.isUnique,
+                showFullPathOfNotes,
+                currentNoteFolderRelativePath,
+            ) {
+                if (showFullPathOfNotes || !gridNote.isUnique) {
+                    if (currentNoteFolderRelativePath.isEmpty()) {
+                        gridNote.note.relativePath
+                    } else {
+                        gridNote.note.relativePath.substring(currentNoteFolderRelativePath.length + 1)
+                    }
+                } else {
+                    gridNote.note.nameWithoutExtension()
+                }
+            }
+            // The card height is capped unless the user asked for the full
+            // height: do not parse/layout the whole note (up to 2 MB) for
+            // the part that is clipped away anyway. The note object itself
+            // keeps its full content for the editor.
+            val previewContent = remember(gridNote.note.content, showFullNoteHeight.value) {
+                notePreviewContent(gridNote.note.content, showFullNoteHeight.value)
+            }
+
             NoteCard(
                 gridNote = gridNote,
-                vm = vm,
-                onEditClick = onEditClick,
-                selectedNotes = selectedNotes,
-                showFullPathOfNotes = showFullPathOfNotes,
+                title = title,
+                previewContent = previewContent,
+                selectionActive = selectionActive,
                 showFullNoteHeight = showFullNoteHeight.value,
+                onNoteClick = onNoteClick,
+                onDeleteNote = onDeleteNote,
+                onSelectNote = onSelectNote,
                 modifier = Modifier.padding(3.dp)
             )
         }
@@ -321,11 +383,13 @@ private fun GridNotesView(
 @Composable
 private fun NoteCard(
     gridNote: GridNote,
-    vm: GridViewModel,
-    onEditClick: (Note, EditType) -> Unit,
-    selectedNotes: List<Note>,
-    showFullPathOfNotes: Boolean,
+    title: String,
+    previewContent: String,
+    selectionActive: Boolean,
     showFullNoteHeight: Boolean,
+    onNoteClick: (GridNote) -> Unit,
+    onDeleteNote: (Note) -> Unit,
+    onSelectNote: (Note) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dropDownExpanded = remember {
@@ -361,27 +425,25 @@ private fun NoteCard(
             .combinedClickable(onLongClick = {
                 dropDownExpanded.value = true
             }, onClick = {
-                if (selectedNotes.isEmpty()) {
-                    onEditClick(
-                        gridNote.note, EditType.Update
-                    )
-                } else {
-                    vm.selectNote(
-                        gridNote.note, add = !gridNote.selected
-                    )
-                }
+                onNoteClick(gridNote)
             })
             .pointerInteropFilter {
-                clickPosition.value = Offset(it.x, it.y)
+                // only the initial touch matters for the dropdown position:
+                // writing this state on every move event (i.e. while
+                // scrolling) recomposed the dropdown for nothing
+                if (it.action == MotionEvent.ACTION_DOWN) {
+                    clickPosition.value = Offset(it.x, it.y)
+                }
                 false
             },
     ) {
         Box {
 
             NoteActionsDropdown(
-                vm = vm,
                 gridNote = gridNote,
-                selectedNotes = selectedNotes,
+                selectionActive = selectionActive,
+                onDeleteNote = onDeleteNote,
+                onSelectNote = onSelectNote,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -391,17 +453,6 @@ private fun NoteCard(
                 verticalArrangement = Arrangement.Top,
                 horizontalAlignment = Alignment.Start,
             ) {
-                val title = if (showFullPathOfNotes || !gridNote.isUnique) {
-                    val currentNoteFolderRelativePath = vm.currentNoteFolderRelativePath.collectAsState().value
-
-                    if (currentNoteFolderRelativePath.isEmpty()) {
-                        gridNote.note.relativePath
-                    } else {
-                        gridNote.note.relativePath.substring(currentNoteFolderRelativePath.length + 1)
-                    }
-                } else {
-                    gridNote.note.nameWithoutExtension()
-                }
                 Text(
                     text = title,
                     modifier = Modifier.padding(bottom = 6.dp),
@@ -414,22 +465,12 @@ private fun NoteCard(
                 if (gridNote.note.fileExtension() is FileExtension.Md) {
 
                     MarkdownCustom(
-                        content = gridNote.note.content,
-                        onClick = {
-                            if (selectedNotes.isEmpty()) {
-                                onEditClick(
-                                    gridNote.note, EditType.Update
-                                )
-                            } else {
-                                vm.selectNote(
-                                    gridNote.note, add = !gridNote.selected
-                                )
-                            }
-                        }
+                        content = previewContent,
+                        onClick = { onNoteClick(gridNote) }
                     )
                 } else {
                     Text(
-                        text = gridNote.note.content,
+                        text = previewContent,
                         modifier = Modifier,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface
@@ -442,26 +483,40 @@ private fun NoteCard(
 
 @Composable
 internal fun NoteActionsDropdown(
-    vm: GridViewModel,
     gridNote: GridNote,
-    selectedNotes: List<Note>,
+    selectionActive: Boolean,
+    onDeleteNote: (Note) -> Unit,
+    onSelectNote: (Note) -> Unit,
     dropDownExpanded: MutableState<Boolean>,
     clickPosition: MutableState<Offset>,
 ) {
+
+    val deleteText = stringResource(R.string.delete_this_note)
+    val selectText = stringResource(R.string.select_multiple_notes)
+    val options = remember(
+        gridNote.note.relativePath,
+        selectionActive,
+        deleteText,
+        selectText,
+        onDeleteNote,
+        onSelectNote,
+    ) {
+        listOf(
+            CustomDropDownModel(
+                text = deleteText,
+                onClick = { onDeleteNote(gridNote.note) }),
+            if (!selectionActive) CustomDropDownModel(
+                text = selectText,
+                onClick = { onSelectNote(gridNote.note) }) else null,
+        )
+    }
 
     // need this box for clickPosition
     Box {
         CustomDropDown(
             expanded = dropDownExpanded,
             shape = MaterialTheme.shapes.medium,
-            options = listOf(
-                CustomDropDownModel(
-                    text = stringResource(R.string.delete_this_note),
-                    onClick = { vm.deleteNote(gridNote.note) }),
-                if (selectedNotes.isEmpty()) CustomDropDownModel(
-                    text = stringResource(R.string.select_multiple_notes),
-                    onClick = { vm.selectNote(gridNote.note, true) }) else null,
-            ),
+            options = options,
             clickPosition = clickPosition
         )
     }
