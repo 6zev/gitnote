@@ -156,6 +156,9 @@ private object AppNavTransitionSpec : NavTransitionSpec<AppDestination> {
             }
 
             is AppDestination.Settings -> slide(backWard = true)
+            is AppDestination.History -> crossFade()
+            AppDestination.DeletedNotes -> crossFade()
+            AppDestination.Conflicts -> crossFade()
         }
     }
 }

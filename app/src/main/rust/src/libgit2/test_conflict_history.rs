@@ -76,8 +76,10 @@ fn conflicting_repo(path: &str) -> Repository {
 
     write(&repo, "note.md", "base\n");
     let base = commit_all(&repo, "base");
-    let base_commit = repo.find_commit(base).unwrap();
-    repo.branch("dev", &base_commit, false).unwrap();
+    {
+        let base_commit = repo.find_commit(base).unwrap();
+        repo.branch("dev", &base_commit, false).unwrap();
+    }
 
     switch_to_branch(&repo, "dev");
     write(&repo, "note.md", "theirs\n");
