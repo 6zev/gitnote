@@ -29,7 +29,7 @@ private class CodePalette(
     val comment: Color,
     val function: Color,
     val builtin: Color,
-    val type: Color,
+    val typeColor: Color,
     val constant: Color,
     val annotation: Color,
     val key: Color,
@@ -43,7 +43,7 @@ private class CodePalette(
         CodeTokenType.COMMENT -> SpanStyle(color = comment, fontStyle = FontStyle.Italic)
         CodeTokenType.FUNCTION -> SpanStyle(color = function)
         CodeTokenType.BUILTIN -> SpanStyle(color = builtin)
-        CodeTokenType.TYPE -> SpanStyle(color = type)
+        CodeTokenType.TYPE -> SpanStyle(color = typeColor)
         CodeTokenType.CONSTANT -> SpanStyle(color = constant)
         CodeTokenType.ANNOTATION -> SpanStyle(color = annotation)
         CodeTokenType.KEY -> SpanStyle(color = key)
@@ -59,7 +59,7 @@ private val DARK_PALETTE = CodePalette(
     comment = Color(0xFF757575),
     function = Color(0xFFE8A33D),
     builtin = Color(0xFF9575CD),
-    type = Color(0xFFCE93D8),
+    typeColor = Color(0xFFCE93D8),
     constant = Color(0xFFE67E22),
     annotation = Color(0xFFFFCA28),
     key = Color(0xFFFFB74D),
@@ -74,7 +74,7 @@ private val LIGHT_PALETTE = CodePalette(
     comment = Color(0xFF757575),
     function = Color(0xFFB26A00),
     builtin = Color(0xFF5E35B1),
-    type = Color(0xFFAD1457),
+    typeColor = Color(0xFFAD1457),
     constant = Color(0xFFD35400),
     annotation = Color(0xFFF9A825),
     key = Color(0xFF6A1B9A),
