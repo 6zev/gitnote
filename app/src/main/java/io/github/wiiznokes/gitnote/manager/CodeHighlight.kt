@@ -292,6 +292,25 @@ private fun langFor(extension: String): Lang? = when (extension.lowercase()) {
 fun hasCodeHighlight(extension: String): Boolean = langFor(extension) != null
 
 /**
+ * Merge spans that touch and share a type. Fewer, longer spans draw
+ * cheaper in every surface (editor Editable, viewer lines, card preview):
+ * thousands of tiny spans were part of the scroll jank on long files.
+ */
+internal fun mergeAdjacentSpans(spans: List<CodeSpan>): List<CodeSpan> {
+    if (spans.size < 2) return spans
+    val merged = ArrayList<CodeSpan>(spans.size)
+    for (span in spans) {
+        val last = merged.lastOrNull()
+        if (last != null && last.type == span.type && last.end == span.start) {
+            merged[merged.lastIndex] = last.copy(end = span.end)
+        } else {
+            merged.add(span)
+        }
+    }
+    return merged
+}
+
+/**
  * Tokenize [text] for [extension]. Returns spans in order, non-overlapping.
  * Unknown extensions and oversized files return an empty list.
  */
@@ -462,7 +481,7 @@ fun highlightCode(text: String, extension: String): List<CodeSpan> {
         i++
         if (c != ' ' && c != '\t') lineStart = false
     }
-    return spans
+    return mergeAdjacentSpans(spans)
 }
 
 private fun isIdentStart(c: Char): Boolean = c.isLetter() || c == '_' || c == '$'
@@ -537,7 +556,7 @@ private fun highlightDiff(text: String): List<CodeSpan> {
         if (type != null && end > i) spans.add(CodeSpan(i, end, type))
         i = end + 1
     }
-    return spans
+    return mergeAdjacentSpans(spans)
 }
 
 private fun highlightHtml(text: String): List<CodeSpan> {
@@ -589,5 +608,5 @@ private fun highlightHtml(text: String): List<CodeSpan> {
             else -> i++
         }
     }
-    return spans
+    return mergeAdjacentSpans(spans)
 }

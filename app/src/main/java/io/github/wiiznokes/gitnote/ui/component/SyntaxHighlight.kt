@@ -143,3 +143,36 @@ fun rememberCodeHighlightTransformation(extension: String): VisualTransformation
         }
     }
 }
+
+/**
+ * Highlighted preview text for note cards in the grid/list, or null for
+ * plain-text files. Card previews are short (capped), so the scan runs
+ * synchronously and is remembered per preview text: scrolling the list
+ * does not rescan cards that stay composed.
+ */
+@Composable
+fun rememberHighlightedPreview(text: String, extension: String): AnnotatedString? {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return remember(text, extension, dark) {
+        if (!hasCodeHighlight(extension)) {
+            null
+        } else {
+            val palette = if (dark) DARK_PALETTE else LIGHT_PALETTE
+            val spans = highlightCode(text, extension)
+            if (spans.isEmpty()) {
+                null
+            } else {
+                AnnotatedString(
+                    text = text,
+                    spanStyles = spans.map { span ->
+                        AnnotatedString.Range(
+                            palette.styleFor(span.type),
+                            span.start,
+                            span.end,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}

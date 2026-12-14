@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+private class ThumbActivity {
+    var fraction: Float = Float.NaN
+    var dragging: Boolean = false
+    var pressed: Boolean = false
+}
 
 private val HIT_WIDTH = 28.dp
 private val MIN_THUMB_HEIGHT = 48.dp
@@ -103,9 +110,22 @@ fun FastScrollThumb(
     var lastMoveAt by remember {
         mutableLongStateOf(System.currentTimeMillis())
     }
-    LaunchedEffect(fraction, dragging, pressed) {
-        lastMoveAt = System.currentTimeMillis()
-        visible = true
+    // The thumb recomposes when fraction moves anyway; stamping the time
+    // here avoids restarting an effect on every scroll frame. Only an
+    // actual movement/touch change counts: the hide loop flipping
+    // `visible` also recomposes, and must not resurrect the thumb.
+    val lastSeen = remember { ThumbActivity() }
+    SideEffect {
+        if (lastSeen.fraction != fraction ||
+            lastSeen.dragging != dragging ||
+            lastSeen.pressed != pressed
+        ) {
+            lastSeen.fraction = fraction
+            lastSeen.dragging = dragging
+            lastSeen.pressed = pressed
+            lastMoveAt = System.currentTimeMillis()
+            if (!visible) visible = true
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
