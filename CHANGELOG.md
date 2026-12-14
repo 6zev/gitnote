@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- editing a long code file no longer lags: code files now edit in a native text field whose layout updates only the edited lines and draws only the visible region, instead of a Compose field relayouting the whole file on every keystroke and scroll frame. Undo/redo, find/replace, fast-scroll thumb, syntax colours (recomputed after typing settles) and lock/unlock scroll position are kept; markdown and plain-text notes keep the existing editor
+
 ## [26.12.7]
 
 ### Fixed

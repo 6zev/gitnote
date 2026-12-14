@@ -1,0 +1,347 @@
+package io.github.wiiznokes.gitnote.ui.component
+
+import android.content.Context
+import android.graphics.Typeface
+import android.text.Editable
+import android.text.InputType
+import android.text.Spanned
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.EditText
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.wiiznokes.gitnote.manager.CodeSpan
+import io.github.wiiznokes.gitnote.manager.CodeTokenType
+import io.github.wiiznokes.gitnote.manager.highlightCode
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Scroll state for the native code editor, driven by the [EditText]'s own
+ * scroll offset and read by the fast-scroll thumb.
+ */
+class CodeEditorState {
+    var fraction by mutableFloatStateOf(0f)
+        private set
+    var thumbFraction by mutableFloatStateOf(0.12f)
+        private set
+    var isScrollable by mutableStateOf(false)
+        private set
+
+    private var editText: EditText? = null
+
+    /** Fraction to restore once the editor first lays out (unlocking). */
+    var pendingFraction: Float? = null
+
+    internal fun attach(editText: EditText) {
+        this.editText = editText
+        update()
+    }
+
+    private fun maxScroll(): Int {
+        val et = editText ?: return 0
+        val layout = et.layout ?: return 0
+        val contentHeight = layout.height + et.paddingTop + et.paddingBottom
+        return (contentHeight - et.height).coerceAtLeast(0)
+    }
+
+    internal fun update() {
+        val et = editText ?: return
+        val layout = et.layout ?: return
+        val max = maxScroll()
+        isScrollable = max > 0
+        fraction = if (max > 0) {
+            (et.scrollY.toFloat() / max).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val contentHeight = layout.height + et.paddingTop + et.paddingBottom
+        thumbFraction = if (contentHeight > 0) {
+            (et.height.toFloat() / contentHeight).coerceIn(0.02f, 1f)
+        } else {
+            0.12f
+        }
+        val pending = pendingFraction
+        if (pending != null && max > 0) {
+            pendingFraction = null
+            et.scrollTo(0, (max * pending).roundToInt())
+        }
+    }
+
+    fun scrollToFraction(fraction: Float) {
+        val et = editText ?: return
+        val max = maxScroll()
+        if (max > 0) {
+            et.scrollTo(0, (max * fraction.coerceIn(0f, 1f)).roundToInt())
+        }
+    }
+
+    /** Move caret to [offset] and scroll its line to the top. */
+    fun scrollToOffset(offset: Int, length: Int = 0) {
+        val et = editText ?: return
+        val textLength = et.text?.length ?: 0
+        val start = offset.coerceIn(0, textLength)
+        val end = (offset + length).coerceIn(start, textLength)
+        et.requestFocus()
+        et.setSelection(start, end)
+        val layout = et.layout ?: return
+        val line = layout.getLineForOffset(start)
+        et.scrollTo(0, layout.getLineTop(line))
+    }
+
+    fun requestFocus() {
+        editText?.requestFocus()
+    }
+}
+
+/** EditText that reports scroll/selection to the state and VM callbacks. */
+private class CodeEditText(context: Context) : EditText(context) {
+    var onScrollChangedCallback: (() -> Unit)? = null
+    var onSelectionChangedCallback: ((Int, Int) -> Unit)? = null
+
+    /** True while Compose pushes a change in; suppresses echo callbacks. */
+    var applyingExternal = false
+
+    override fun onScrollChanged(
+        horiz: Int,
+        vert: Int,
+        oldHoriz: Int,
+        oldVert: Int,
+    ) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        onScrollChangedCallback?.invoke()
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        onSelectionChangedCallback?.invoke(selStart, selEnd)
+    }
+}
+
+/**
+ * Editor for code files on a native [EditText].
+ *
+ * The Compose field holds the whole file in one paragraph: every keystroke
+ * and scroll frame relayouts/redraws that paragraph, which stayed very
+ * laggy on a long `.py` file even with highlight colours dropped while
+ * scrolling. EditText's DynamicLayout relayouts only the edited lines and
+ * draws only the visible region — the MT Manager behaviour. Text/selection
+ * round-trip through the same callbacks the Compose field used, so undo
+ * history, dirty tracking, find/replace and save are unchanged; external
+ * changes (undo/redo, replace-all, insert) are pushed back in. Highlight
+ * spans recompute off-main after typing settles and are swapped into the
+ * Editable without touching the text.
+ */
+@Composable
+fun CodeEditor(
+    value: TextFieldValue,
+    extension: String,
+    state: CodeEditorState,
+    onValueChange: (TextFieldValue) -> Unit,
+    onSelectionChange: (TextRange) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val dark = colorScheme.background.luminance() < 0.5f
+
+    // Highlight only after typing settles; spans swap in place.
+    var settledText by androidx.compose.runtime.remember {
+        mutableStateOf(value.text)
+    }
+    LaunchedEffect(value.text) {
+        if (value.text != settledText) {
+            delay(400)
+            settledText = value.text
+        }
+    }
+    val spans by produceState<List<CodeSpan>>(
+        initialValue = emptyList(),
+        settledText,
+        extension,
+    ) {
+        this.value = withContext(Dispatchers.Default) {
+            highlightCode(settledText, extension)
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            CodeEditText(context).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 16f
+                includeFontPadding = false
+                gravity = Gravity.TOP or Gravity.START
+                background = null
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                isVerticalScrollBarEnabled = false
+                overScrollMode = EditText.OVER_SCROLL_NEVER
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                val density = resources.displayMetrics.density
+                setPadding(
+                    (16 * density).roundToInt(),
+                    (8 * density).roundToInt(),
+                    (32 * density).roundToInt(),
+                    (8 * density).roundToInt(),
+                )
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        count: Int,
+                        after: Int,
+                    ) = Unit
+
+                    override fun onTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        before: Int,
+                        count: Int,
+                    ) = Unit
+
+                    override fun afterTextChanged(s: Editable?) {
+                        if (this@apply.applyingExternal || s == null) return
+                        onValueChange(
+                            TextFieldValue(
+                                text = s.toString(),
+                                selection = TextRange(
+                                    selectionStart.coerceAtLeast(0),
+                                    selectionEnd.coerceAtLeast(0),
+                                ),
+                            )
+                        )
+                    }
+                })
+                onSelectionChangedCallback = { start, end ->
+                    if (!this@apply.applyingExternal && start >= 0 && end >= 0) {
+                        onSelectionChange(TextRange(start, end))
+                    }
+                }
+                onScrollChangedCallback = { state.update() }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    state.update()
+                }
+                state.attach(this)
+            }
+        },
+        update = { editText ->
+            fun setApplying(v: Boolean) {
+                editText.applyingExternal = v
+            }
+            editText.setBackgroundColor(colorScheme.background.toArgb())
+            editText.setTextColor(colorScheme.onBackground.toArgb())
+            editText.highlightColor =
+                colorScheme.primary.copy(alpha = 0.3f).toArgb()
+            val currentText = editText.text?.toString() ?: ""
+            if (currentText.length != value.text.length ||
+                currentText != value.text
+            ) {
+                // External change (undo/redo, replace-all, insert, load).
+                setApplying(true)
+                editText.setText(value.text)
+                val start = value.selection.start
+                    .coerceIn(0, value.text.length)
+                val end = value.selection.end
+                    .coerceIn(start, value.text.length)
+                editText.setSelection(start, end)
+                setApplying(false)
+                editText.post { state.update() }
+            } else if (
+                editText.selectionStart != value.selection.start ||
+                editText.selectionEnd != value.selection.end
+            ) {
+                setApplying(true)
+                val start = value.selection.start
+                    .coerceIn(0, value.text.length)
+                val end = value.selection.end
+                    .coerceIn(start, value.text.length)
+                editText.setSelection(start, end)
+                setApplying(false)
+            }
+            // Swap highlight spans when they no longer match the settled
+            // text. Span-only changes do not fire the TextWatcher.
+            val editable = editText.text
+            if (editable != null && settledText == value.text) {
+                val existing = editable.getSpans(
+                    0,
+                    editable.length,
+                    ForegroundColorSpan::class.java,
+                )
+                if (existing.size != spans.size) {
+                    setApplying(true)
+                    for (span in existing) editable.removeSpan(span)
+                    for (span in editable.getSpans(
+                        0,
+                        editable.length,
+                        StyleSpan::class.java,
+                    )) {
+                        editable.removeSpan(span)
+                    }
+                    for (span in spans) {
+                        val start = span.start.coerceIn(0, editable.length)
+                        val end = span.end.coerceIn(start, editable.length)
+                        if (end <= start) continue
+                        editable.setSpan(
+                            ForegroundColorSpan(
+                                codeTokenColor(span.type, dark).toArgb()
+                            ),
+                            start,
+                            end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                        if (span.type == CodeTokenType.COMMENT) {
+                            editable.setSpan(
+                                StyleSpan(Typeface.ITALIC),
+                                start,
+                                end,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                            )
+                        }
+                    }
+                    setApplying(false)
+                }
+            }
+        },
+    )
+}
+
+/** Fast-scroll thumb for the native code editor (real scroll offset). */
+@Composable
+fun CodeEditorFastScroll(
+    state: CodeEditorState,
+    modifier: Modifier = Modifier,
+    onDragStart: () -> Unit = {},
+) {
+    if (!state.isScrollable) return
+    val fraction = state.fraction
+    FastScrollThumb(
+        fraction = fraction,
+        thumbFraction = state.thumbFraction,
+        label = "${(fraction * 100).roundToInt()}%",
+        onDragFraction = { f -> state.scrollToFraction(f) },
+        modifier = modifier,
+        onDragStart = onDragStart,
+    )
+}

@@ -97,6 +97,9 @@ import io.github.wiiznokes.gitnote.manager.findMatches
 import io.github.wiiznokes.gitnote.manager.fractionOffset
 import io.github.wiiznokes.gitnote.manager.offsetFraction
 import io.github.wiiznokes.gitnote.manager.parseOutline
+import io.github.wiiznokes.gitnote.ui.component.CodeEditor
+import io.github.wiiznokes.gitnote.ui.component.CodeEditorFastScroll
+import io.github.wiiznokes.gitnote.ui.component.CodeEditorState
 import io.github.wiiznokes.gitnote.ui.component.CodeViewer
 import io.github.wiiznokes.gitnote.ui.component.CodeViewerFastScroll
 import io.github.wiiznokes.gitnote.ui.component.CodeViewerState
@@ -216,6 +219,14 @@ fun EditScreen(
     val isLockedCode = isReadOnlyModeActive && vm !is MarkDownVM &&
         extension.isCode()
 
+    // code files edit in a native EditText (see CodeEditor): the Compose
+    // field relayouts the whole file per keystroke/scroll frame
+    val codeEditorState = remember(vm.previousNote.relativePath) {
+        CodeEditorState()
+    }
+    val isCodeEditor = !isReadOnlyModeActive && vm !is MarkDownVM &&
+        extension.isCode()
+
     var showFind by rememberSaveable { mutableStateOf(false) }
     var showOutline by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -236,6 +247,9 @@ fun EditScreen(
         } else if (isLockedCode) {
             codeViewerState.scrollToOffset(offset)
             vm.setSelection(TextRange(offset, offset + length))
+        } else if (isCodeEditor) {
+            vm.setSelection(TextRange(offset, offset + length))
+            codeEditorState.scrollToOffset(offset, length)
         } else {
             vm.setSelection(TextRange(offset, offset + length))
             editorScrollTracker.reconcileSelection(
@@ -599,7 +613,13 @@ fun EditScreen(
                             LockedCodeContent(
                                 vm = vm,
                                 state = codeViewerState,
-                                initialFraction = editorScrollTracker.fraction,
+                                initialFraction = codeEditorState.fraction,
+                            )
+                        } else if (isCodeEditor) {
+                            CodeEditorContent(
+                                vm = vm,
+                                state = codeEditorState,
+                                viewerState = codeViewerState,
                             )
                         } else {
                             GenericTextField(
@@ -628,6 +648,17 @@ fun EditScreen(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(top = 4.dp, bottom = 88.dp),
+                    )
+                } else if (isCodeEditor) {
+                    CodeEditorFastScroll(
+                        state = codeEditorState,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 4.dp, bottom = 88.dp),
+                        onDragStart = {
+                            codeEditorState.requestFocus()
+                            keyboardController?.hide()
+                        },
                     )
                 } else {
                     EditorFastScroll(
@@ -915,6 +946,41 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
         }
         Spacer(modifier = Modifier.weight(1f))
     }
+}
+
+/**
+ * Code file editor leaf (native EditText), reads the content state here so
+ * the rest of the screen does not recompose on text changes. Unlocking
+ * restores the locked viewer's scroll fraction.
+ */
+@Composable
+private fun CodeEditorContent(
+    vm: TextVM,
+    state: CodeEditorState,
+    viewerState: CodeViewerState,
+) {
+    LaunchedEffect(Unit) {
+        val viewerFraction = viewerState.listState.let { list ->
+            val total = list.layoutInfo.totalItemsCount
+            val visible = list.layoutInfo.visibleItemsInfo.size
+            if (total > visible && visible > 0) {
+                list.firstVisibleItemIndex.toFloat() / (total - visible)
+            } else {
+                0f
+            }
+        }
+        if (state.pendingFraction == null && viewerFraction > 0f) {
+            state.pendingFraction = viewerFraction
+        }
+    }
+    CodeEditor(
+        value = vm.content.value,
+        extension = vm.previousNote.fileExtension().text,
+        state = state,
+        onValueChange = { vm.onValueChange(it) },
+        onSelectionChange = { vm.setSelection(it) },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 /**
