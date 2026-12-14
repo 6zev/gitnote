@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Done
@@ -49,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,13 +65,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextSelectionColors
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.wiiznokes.gitnote.MyApp
@@ -86,6 +96,7 @@ import io.github.wiiznokes.gitnote.manager.findMatches
 import io.github.wiiznokes.gitnote.manager.fractionOffset
 import io.github.wiiznokes.gitnote.manager.offsetFraction
 import io.github.wiiznokes.gitnote.manager.parseOutline
+import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
@@ -186,6 +197,12 @@ fun EditScreen(
         saver = ScrollState.Saver,
     ) { ScrollState(0) }
 
+    // reconstructed editor scroll position for the fast-scroll thumb:
+    // nested-scroll deltas + caret line metrics (see EditorScrollTracker)
+    val editorScrollTracker = remember(vm.previousNote.relativePath) {
+        EditorScrollTracker()
+    }
+
     var showFind by rememberSaveable { mutableStateOf(false) }
     var showOutline by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -205,6 +222,9 @@ fun EditScreen(
             vm.setSelection(TextRange(offset, offset + length))
         } else {
             vm.setSelection(TextRange(offset, offset + length))
+            editorScrollTracker.reconcileSelection(
+                TextRange(offset, offset + length)
+            )
             textFocusRequester.requestFocus()
         }
     }
@@ -554,6 +574,7 @@ fun EditScreen(
                                 onOpenTag(tag)
                             },
                             previewScrollState = previewScrollState,
+                            editorScrollTracker = editorScrollTracker,
                         )
                     }
 
@@ -563,7 +584,8 @@ fun EditScreen(
                             textFocusRequester = textFocusRequester,
                             onFinished = onFinished,
                             isReadOnlyModeActive = isReadOnlyModeActive,
-                            textContent = vm.content
+                            textContent = vm.content,
+                            scrollTracker = editorScrollTracker,
                         )
                     }
                 }
@@ -572,12 +594,17 @@ fun EditScreen(
                 if (isReadOnlyModeActive && vm is MarkDownVM) {
                     PreviewFastScroll(
                         scrollState = previewScrollState,
-                        modifier = Modifier.align(Alignment.CenterEnd),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 4.dp, bottom = 88.dp),
                     )
                 } else {
                     EditorFastScroll(
                         vm = vm,
-                        modifier = Modifier.align(Alignment.CenterEnd),
+                        scrollTracker = editorScrollTracker,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 4.dp, bottom = 88.dp),
                         onDragStart = {
                             textFocusRequester.requestFocus()
                             keyboardController?.hide()
@@ -660,6 +687,7 @@ fun EditScreen(
     }
 }
 
+@Suppress("DEPRECATION") // value overload: see scrollTracker note below
 @Composable
 fun GenericTextField(
     vm: TextVM,
@@ -667,18 +695,9 @@ fun GenericTextField(
     onFinished: () -> Unit,
     isReadOnlyModeActive: Boolean = false,
     textContent: State<TextFieldValue>,
+    scrollTracker: EditorScrollTracker,
 ) {
-    // TextFieldDefaults.colors is a @Composable factory: it cannot be
-    // built inside remember {}, and it only allocates a small value object
     val colorScheme = MaterialTheme.colorScheme
-    val colors = TextFieldDefaults.colors(
-        focusedContainerColor = colorScheme.background,
-        unfocusedContainerColor = colorScheme.background,
-        focusedTextColor = colorScheme.onBackground,
-        unfocusedTextColor = colorScheme.onBackground,
-        focusedIndicatorColor = Color.Transparent,
-        unfocusedIndicatorColor = Color.Transparent,
-    )
     val typography = MaterialTheme.typography
     val isCode = remember(vm.previousNote.relativePath) {
         vm.previousNote.fileExtension().isCode()
@@ -691,27 +710,82 @@ fun GenericTextField(
             null
         }
     }
-    val textStyle = codeTextStyle ?: LocalTextStyle.current
+    val textStyle = (codeTextStyle ?: LocalTextStyle.current)
+        .copy(color = colorScheme.onBackground)
     val keyboardActions = remember(vm, onFinished) {
         KeyboardActions(
             onDone = { vm.save(onSuccess = onFinished) }
         )
     }
+    val density = LocalDensity.current
+    val topPaddingPx = with(density) { 8.dp.toPx() }
+    val verticalPaddingPx = with(density) { 16.dp.toPx() }
 
-    TextField(
-        modifier = Modifier
-            .fillMaxSize()
-            .focusRequester(textFocusRequester),
-        value = textContent.value,
-        onValueChange = { vm.onValueChange(it) },
-        textStyle = textStyle,
-        colors = colors,
-        keyboardActions = keyboardActions,
-        readOnly = isReadOnlyModeActive
-    )
+    // Selection-only moves that scroll the field itself (find/outline
+    // jumps, Ctrl+End, selection-handle drags past the edge) do not emit
+    // nested-scroll deltas: reconcile from the caret line instead. This is
+    // a no-op while the selection is visible, so scrolling away from the
+    // caret by hand is not undone.
+    LaunchedEffect(textContent.value.selection) {
+        scrollTracker.reconcileSelection(textContent.value.selection)
+    }
 
-
+    // BasicTextField rather than the Material3 TextField: same editing
+    // core and TextFieldValue state ownership, but it reports text layout
+    // metrics and lets the nested-scroll tracker observe the deltas the
+    // field consumes. The Material3 wrapper exposes neither, which is why
+    // the first fast-scroll thumb could only follow the caret and stayed
+    // at the top while scrolling a locked file.
+    CompositionLocalProvider(
+        LocalTextSelectionColors provides TextSelectionColors(
+            handleColor = colorScheme.primary,
+            backgroundColor = colorScheme.primary.copy(alpha = 0.3f),
+        )
+    ) {
+        BasicTextField(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colorScheme.background)
+                .focusRequester(textFocusRequester)
+                .onFocusChanged { state ->
+                    if (state.isFocused) {
+                        scrollTracker.reconcileSelection(
+                            textContent.value.selection
+                        )
+                    }
+                }
+                .nestedScroll(scrollTracker.connection)
+                .onSizeChanged { size ->
+                    scrollTracker.onViewportSize(
+                        heightPx = size.height,
+                        topPaddingPx = topPaddingPx,
+                        verticalPaddingPx = verticalPaddingPx,
+                    )
+                },
+            value = textContent.value,
+            onValueChange = { vm.onValueChange(it) },
+            textStyle = textStyle,
+            keyboardActions = keyboardActions,
+            readOnly = isReadOnlyModeActive,
+            cursorBrush = SolidColor(colorScheme.primary),
+            onTextLayout = { result ->
+                scrollTracker.onTextLayout(result, textContent.value.selection)
+            },
+            decorationBox = { innerTextField ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // end padding keeps wrapped lines clear of the
+                        // fast-scroll thumb overlay
+                        .padding(start = 16.dp, end = 32.dp, top = 8.dp, bottom = 8.dp)
+                ) {
+                    innerTextField()
+                }
+            },
+        )
+    }
 }
+
 /**
  * `[[query` autocomplete: a small suggestion row above the bottom bar.
  * Reads the content state in this leaf only, so typing does not recompose
@@ -786,25 +860,30 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
 }
 
 /**
- * Fast-scroll thumb for the editor field. The controlled TextField does
- * not expose its scroll state, so the thumb position is the caret
- * fraction and dragging moves the caret, which is what brings that part
- * of the file into view. Only shown for long files.
+ * Fast-scroll thumb for the editor field. Its position is the tracked
+ * scroll position (see [EditorScrollTracker]), so it follows manual
+ * scrolling; dragging moves the caret to the line at that scroll fraction,
+ * which is what brings that part of the file into view.
  */
 @Composable
 private fun EditorFastScroll(
     vm: TextVM,
+    scrollTracker: EditorScrollTracker,
     modifier: Modifier = Modifier,
     onDragStart: () -> Unit,
 ) {
-    val length = vm.content.value.text.length
-    if (length < 3000) return
-    val fraction = offsetFraction(vm.selection.value.start, length)
+    if (!scrollTracker.isScrollable) return
+    val fraction = scrollTracker.fraction
     FastScrollThumb(
         fraction = fraction,
+        thumbFraction = scrollTracker.thumbFraction,
         label = "${(fraction * 100).roundToInt()}%",
         onDragFraction = { f ->
-            vm.setSelection(TextRange(fractionOffset(f, length)))
+            val length = vm.content.value.text.length
+            val offset = scrollTracker.caretOffsetForFraction(f)
+                ?: fractionOffset(f, length)
+            vm.setSelection(TextRange(offset))
+            scrollTracker.onCaretJump(offset)
         },
         modifier = modifier,
         onDragStart = onDragStart,
@@ -821,14 +900,18 @@ private fun PreviewFastScroll(
     if (max <= 0 || max == Int.MAX_VALUE) return
     val scope = rememberCoroutineScope()
     val fraction = scrollState.value.toFloat() / max
-    FastScrollThumb(
-        fraction = fraction,
-        label = "${(fraction * 100).roundToInt()}%",
-        onDragFraction = { f ->
-            scope.launch { scrollState.scrollTo((max * f).roundToInt()) }
-        },
-        modifier = modifier,
-    )
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+        val density = LocalDensity.current
+        val viewportPx = with(density) { maxHeight.toPx() }
+        FastScrollThumb(
+            fraction = fraction,
+            thumbFraction = viewportPx / (viewportPx + max),
+            label = "${(fraction * 100).roundToInt()}%",
+            onDragFraction = { f ->
+                scope.launch { scrollState.scrollTo((max * f).roundToInt()) }
+            },
+        )
+    }
 }
 
 /**

@@ -63,6 +63,7 @@ import io.github.wiiznokes.gitnote.manager.decodeLinkPayload
 import io.github.wiiznokes.gitnote.manager.parseTags
 import io.github.wiiznokes.gitnote.manager.parseWikiLinks
 import io.github.wiiznokes.gitnote.manager.preprocessForPreview
+import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FullScreenImage
 import io.github.wiiznokes.gitnote.ui.component.LocalImageTransformer
 import io.github.wiiznokes.gitnote.ui.component.openAttachmentExternal
@@ -94,13 +95,15 @@ fun MarkDownContent(
     onOpenBacklink: (Note) -> Unit = {},
     onOpenTag: (String) -> Unit = {},
     previewScrollState: ScrollState,
+    editorScrollTracker: EditorScrollTracker,
 ) {
     if (!isReadOnlyModeActive) {
         GenericTextField(
             vm = vm,
             textFocusRequester = textFocusRequester,
             onFinished = onFinished,
-            textContent = textContent
+            textContent = textContent,
+            scrollTracker = editorScrollTracker,
         )
         return
     }
