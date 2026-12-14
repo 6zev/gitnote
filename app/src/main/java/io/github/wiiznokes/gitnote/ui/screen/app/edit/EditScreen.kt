@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.wiiznokes.gitnote.MyApp
 import io.github.wiiznokes.gitnote.R
@@ -99,6 +100,7 @@ import io.github.wiiznokes.gitnote.manager.parseOutline
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
+import io.github.wiiznokes.gitnote.ui.component.rememberCodeHighlightTransformation
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
 import io.github.wiiznokes.gitnote.ui.model.EditType
@@ -702,6 +704,12 @@ fun GenericTextField(
     val isCode = remember(vm.previousNote.relativePath) {
         vm.previousNote.fileExtension().isCode()
     }
+    // MT Manager-style syntax colours for code files, editing or locked.
+    // The transformation only adds span styles (identity offset mapping),
+    // so caret and selection behaviour are unchanged.
+    val highlightTransformation = rememberCodeHighlightTransformation(
+        vm.previousNote.fileExtension().text
+    )
     // a monospace font makes source code and config files readable
     val codeTextStyle = remember(typography, isCode) {
         if (isCode) {
@@ -767,6 +775,8 @@ fun GenericTextField(
             textStyle = textStyle,
             keyboardActions = keyboardActions,
             readOnly = isReadOnlyModeActive,
+            visualTransformation = highlightTransformation
+                ?: VisualTransformation.None,
             cursorBrush = SolidColor(colorScheme.primary),
             onTextLayout = { result ->
                 scrollTracker.onTextLayout(result, textContent.value.selection)
