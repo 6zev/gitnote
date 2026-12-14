@@ -2,14 +2,12 @@ package io.github.wiiznokes.gitnote.ui.component
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -20,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,27 +27,38 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
-private val HIT_WIDTH = 32.dp
-private val MIN_THUMB_HEIGHT = 40.dp
-private val MAX_THUMB_HEIGHT = 112.dp
+private val HIT_WIDTH = 28.dp
+private val MIN_THUMB_HEIGHT = 48.dp
+private val MAX_THUMB_HEIGHT = 72.dp
+
+/** MT Manager-style neutral grey, independent of the app accent colour. */
+private val THUMB_COLOR = Color(0xFF8E8E93)
+private val BUBBLE_COLOR = Color(0xFF3A3A3C)
+
+/** How long the thumb stays visible after scrolling/touching stops. */
+private const val AUTO_HIDE_DELAY_MS = 1_200L
 
 /**
- * Draggable fast-scroll thumb: a slim floating pill on the right edge,
- * positioned by [fraction] (0 = start, 1 = end) and sized by
- * [thumbFraction] (the visible share of the content). Tap or drag anywhere
- * in the hit area to jump; while dragging, [label] (percent) is shown in a
- * bubble next to the thumb.
+ * Draggable fast-scroll thumb in the MT Manager style: a slim neutral-grey
+ * pill flush with the right edge, no track line, no grip marks, positioned
+ * by [fraction] (0 = start, 1 = end) and sized by [thumbFraction] (the
+ * visible share of the content, clamped to a short pill).
  *
- * There is deliberately no full-height track line: the first version drew
- * one plus a large solid thumb, which read as a heavy stripe down the
- * editor. Idle, the pill is narrow and translucent; it widens, fills with
- * the primary colour and shows grip marks only while dragged.
+ * It auto-hides: visible while the content is moving (fraction changing),
+ * while the hit area is touched, and while dragged; about a second after
+ * everything stops it fades out completely. The hit area itself never
+ * goes away, so pressing or dragging along the right edge still jumps /
+ * fast-scrolls while the thumb is invisible, and touching it brings the
+ * thumb back. While dragging, [label] (percent) shows in a neutral bubble.
  *
  * The caller owns what the fraction means: the editor maps it to a caret
  * offset, the locked preview and the note grid/list map it to their real
@@ -64,13 +74,32 @@ fun FastScrollThumb(
     onDragStart: () -> Unit = {},
 ) {
     var dragging by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(true) }
     val density = LocalDensity.current
+
+    // Show on any movement or touch, fade out once idle. Fraction changes
+    // restart the effect, so a fling keeps the thumb up until it settles.
+    LaunchedEffect(fraction, dragging, pressed) {
+        visible = true
+        if (!dragging && !pressed) {
+            delay(AUTO_HIDE_DELAY_MS)
+            visible = false
+        }
+    }
+
     val thumbWidth by animateDpAsState(
-        targetValue = if (dragging) 12.dp else 6.dp,
+        targetValue = if (dragging) 10.dp else 6.dp,
+        animationSpec = tween(durationMillis = 150),
         label = "fastScrollThumbWidth",
     )
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (dragging) 1f else 0.45f,
+        targetValue = when {
+            dragging -> 0.9f
+            visible -> 0.55f
+            else -> 0f
+        },
+        animationSpec = tween(durationMillis = 250),
         label = "fastScrollThumbAlpha",
     )
 
@@ -90,27 +119,24 @@ fun FastScrollThumb(
         fun fractionForY(y: Float): Float =
             ((y - thumbHeightPx / 2f) / travelPx).coerceIn(0f, 1f)
 
-        // faint track, only while dragging: enough to aim at, gone at rest
-        if (dragging) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 5.dp)
-                    .fillMaxHeight()
-                    .width(2.dp)
-                    .alpha(0.18f)
-                    .background(
-                        MaterialTheme.colorScheme.onSurface,
-                        RoundedCornerShape(1.dp),
-                    )
-            )
-        }
-
-        // gesture layer over the whole hit area
+        // Gesture layer over the whole hit area. It stays active while the
+        // thumb is faded out: tap to jump, drag to fast-scroll. The first
+        // pointerInput only observes touch down/up (never consumes) so a
+        // press on the invisible thumb reveals it immediately, before the
+        // drag threshold or tap release.
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(HIT_WIDTH)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val nowPressed = event.changes.any { it.pressed }
+                            if (pressed != nowPressed) pressed = nowPressed
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         onDragStart()
@@ -137,43 +163,19 @@ fun FastScrollThumb(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 3.dp)
+                .padding(end = 2.dp)
                 .offset { IntOffset(0, thumbOffsetY) }
                 .size(width = thumbWidth, height = thumbHeight)
                 .alpha(thumbAlpha)
                 .shadow(
-                    elevation = if (dragging) 6.dp else 2.dp,
+                    elevation = if (dragging) 3.dp else 1.dp,
                     shape = RoundedCornerShape(percent = 50),
                 )
                 .background(
-                    color = if (dragging) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = THUMB_COLOR,
                     shape = RoundedCornerShape(percent = 50),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (dragging) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    repeat(3) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 4.dp, height = 2.dp)
-                                .alpha(0.85f)
-                                .background(
-                                    MaterialTheme.colorScheme.onPrimary,
-                                    RoundedCornerShape(1.dp),
-                                )
-                        )
-                    }
-                }
-            }
-        }
+                )
+        )
 
         if (dragging && label != null) {
             val bubbleOffsetY = (
@@ -185,19 +187,14 @@ fun FastScrollThumb(
                     .align(Alignment.TopEnd)
                     .offset {
                         IntOffset(
-                            x = with(density) { (-42).dp.roundToPx() },
+                            x = with(density) { (-40).dp.roundToPx() },
                             y = bubbleOffsetY,
                         )
-                    }
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(percent = 50),
-                    ),
+                    },
                 shape = RoundedCornerShape(percent = 50),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 6.dp,
+                color = BUBBLE_COLOR,
+                contentColor = Color.White,
+                shadowElevation = 4.dp,
             ) {
                 Text(
                     text = label,

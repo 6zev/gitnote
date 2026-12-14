@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- the fast-scroll thumb (editor, locked preview, notes grid/list) now follows the MT Manager style: a slim neutral-grey pill with no track or grip marks that shows while scrolling or touching the right edge and fades out about a second after stopping. The touch area stays active while it is hidden, so pressing or dragging along the right edge still jumps/fast-scrolls and brings the thumb back
+
 ## [26.12.4]
 
 ### Added
