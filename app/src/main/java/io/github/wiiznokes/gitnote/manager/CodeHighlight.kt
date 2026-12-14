@@ -484,9 +484,11 @@ private fun stringStartAt(text: String, i: Int, lang: Lang): Int {
         // it closes within a few characters: 'x', '\n', '\u{1F600}'
         if (lang.charLiterals && text[i] == '\'') {
             val close = text.indexOf('\'', i + 1)
-            if (close < 0 || close - i > 10 || text.substring(i, close).contains('\n')) {
-                return -1
-            }
+            val content = if (close < 0) "" else text.substring(i + 1, close)
+            val valid = content.length == 1 && content[0] != '\n' ||
+                content.startsWith("\\") && content.length in 2..10 &&
+                content.none { it == ' ' || it == '\n' }
+            if (!valid) return -1
         }
         return i
     }
