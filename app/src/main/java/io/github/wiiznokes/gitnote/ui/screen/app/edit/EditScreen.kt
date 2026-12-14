@@ -97,6 +97,8 @@ import io.github.wiiznokes.gitnote.manager.findMatches
 import io.github.wiiznokes.gitnote.manager.fractionOffset
 import io.github.wiiznokes.gitnote.manager.offsetFraction
 import io.github.wiiznokes.gitnote.manager.parseOutline
+import io.github.wiiznokes.gitnote.ui.component.CodeViewer
+import io.github.wiiznokes.gitnote.ui.component.CodeViewerState
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
@@ -205,6 +207,14 @@ fun EditScreen(
         EditorScrollTracker()
     }
 
+    // locked code files render in a native viewer (see CodeViewer): the
+    // Compose field with thousands of highlight spans ghosted on scroll
+    val codeViewerState = remember(vm.previousNote.relativePath) {
+        CodeViewerState()
+    }
+    val isLockedCode = isReadOnlyModeActive && vm !is MarkDownVM &&
+        extension.isCode()
+
     var showFind by rememberSaveable { mutableStateOf(false) }
     var showOutline by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -221,6 +231,9 @@ fun EditScreen(
                 }
             }
             // keep the caret in sync so unlocking lands at the same place
+            vm.setSelection(TextRange(offset, offset + length))
+        } else if (isLockedCode) {
+            codeViewerState.scrollToOffset(offset)
             vm.setSelection(TextRange(offset, offset + length))
         } else {
             vm.setSelection(TextRange(offset, offset + length))
@@ -581,14 +594,22 @@ fun EditScreen(
                     }
 
                     else -> {
-                        GenericTextField(
-                            vm = vm,
-                            textFocusRequester = textFocusRequester,
-                            onFinished = onFinished,
-                            isReadOnlyModeActive = isReadOnlyModeActive,
-                            textContent = vm.content,
-                            scrollTracker = editorScrollTracker,
-                        )
+                        if (isLockedCode) {
+                            LockedCodeContent(
+                                vm = vm,
+                                state = codeViewerState,
+                                initialFraction = editorScrollTracker.fraction,
+                            )
+                        } else {
+                            GenericTextField(
+                                vm = vm,
+                                textFocusRequester = textFocusRequester,
+                                onFinished = onFinished,
+                                isReadOnlyModeActive = isReadOnlyModeActive,
+                                textContent = vm.content,
+                                scrollTracker = editorScrollTracker,
+                            )
+                        }
                     }
                 }
 
@@ -596,6 +617,13 @@ fun EditScreen(
                 if (isReadOnlyModeActive && vm is MarkDownVM) {
                     PreviewFastScroll(
                         scrollState = previewScrollState,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 4.dp, bottom = 88.dp),
+                    )
+                } else if (isLockedCode) {
+                    CodeViewerFastScroll(
+                        state = codeViewerState,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(top = 4.dp, bottom = 88.dp),
@@ -710,6 +738,22 @@ fun GenericTextField(
     val highlightTransformation = rememberCodeHighlightTransformation(
         vm.previousNote.fileExtension().text
     )
+    // Rescanning + rebuilding thousands of spans on every keystroke lags
+    // typing in a long file, and drawing them lags scrolling. Colours
+    // therefore settle 250ms after typing stops and drop out while the
+    // field is scrolling; the locked viewer keeps them always (native).
+    var highlightSettled by remember { mutableStateOf(true) }
+    var lastHighlightText by remember { mutableStateOf(textContent.value.text) }
+    LaunchedEffect(textContent.value.text) {
+        val current = textContent.value.text
+        if (current != lastHighlightText) {
+            highlightSettled = false
+            delay(250)
+            lastHighlightText = current
+            highlightSettled = true
+        }
+    }
+    val showHighlight = highlightSettled && !scrollTracker.isScrolling
     // a monospace font makes source code and config files readable
     val codeTextStyle = remember(typography, isCode) {
         if (isCode) {
@@ -775,8 +819,11 @@ fun GenericTextField(
             textStyle = textStyle,
             keyboardActions = keyboardActions,
             readOnly = isReadOnlyModeActive,
-            visualTransformation = highlightTransformation
-                ?: VisualTransformation.None,
+            visualTransformation = if (showHighlight) {
+                highlightTransformation ?: VisualTransformation.None
+            } else {
+                VisualTransformation.None
+            },
             cursorBrush = SolidColor(colorScheme.primary),
             onTextLayout = { result ->
                 scrollTracker.onTextLayout(result, textContent.value.selection)
@@ -867,6 +914,46 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
         }
         Spacer(modifier = Modifier.weight(1f))
     }
+}
+
+/**
+ * Locked code file body: native viewer leaf, reads the content state here
+ * so the rest of the screen does not recompose on text changes.
+ */
+@Composable
+private fun LockedCodeContent(
+    vm: TextVM,
+    state: CodeViewerState,
+    initialFraction: Float,
+) {
+    LaunchedEffect(Unit) {
+        if (state.pendingFraction == null && initialFraction > 0f) {
+            state.pendingFraction = initialFraction
+        }
+    }
+    CodeViewer(
+        text = vm.content.value.text,
+        extension = vm.previousNote.fileExtension().text,
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+/** Fast-scroll thumb for the locked code viewer (real native scroll). */
+@Composable
+private fun CodeViewerFastScroll(
+    state: CodeViewerState,
+    modifier: Modifier = Modifier,
+) {
+    if (!state.isScrollable) return
+    val fraction = state.fraction
+    FastScrollThumb(
+        fraction = fraction,
+        thumbFraction = state.thumbFraction,
+        label = "${(fraction * 100).roundToInt()}%",
+        onDragFraction = { f -> state.scrollToFraction(f) },
+        modifier = modifier,
+    )
 }
 
 /**
