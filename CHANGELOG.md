@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.5]
+
 ### Added
 
 - MT Manager-style syntax highlighting in the editor for code files (Python, JS/TS, Kotlin/Java, C/C++, Go, Rust, shell, SQL, JSON, YAML/TOML, HTML/XML, CSS, diff and more): orange keywords, green strings, blue numbers, grey italic comments, amber function names, purple builtins, with a light-theme variant. It applies while editing and while locked for reading/copying, only adds span styles so caret/selection are unchanged, and files over 300k characters stay plain to avoid rescanning lag
