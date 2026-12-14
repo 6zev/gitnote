@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -67,6 +66,12 @@ private val DARK_PALETTE = CodePalette(
     removed = Color(0xFFEF5350),
 )
 
+/** Colour for a token type, shared with the native locked code viewer. */
+fun codeTokenColor(type: CodeTokenType, dark: Boolean): Color {
+    val palette = if (dark) DARK_PALETTE else LIGHT_PALETTE
+    return palette.styleFor(type).color
+}
+
 private val LIGHT_PALETTE = CodePalette(
     keyword = Color(0xFFD35400),
     string = Color(0xFF2E7D32),
@@ -98,16 +103,22 @@ private class CodeHighlightTransformation(
     override fun filter(text: AnnotatedString): TransformedText {
         val plain = text.text
         val cached = cachedResult
-        if (cached != null && plain == cachedText) {
+        // identity first: String.equals over a whole file on every frame
+        // of a scroll is exactly the kind of cost this cache exists to avoid
+        if (cached != null && (plain === cachedText || plain == cachedText)) {
             return TransformedText(cached, OffsetMapping.Identity)
         }
         val spans = highlightCode(plain, extension)
-        val result = buildAnnotatedString {
-            append(plain)
-            for (span in spans) {
-                addStyle(palette.styleFor(span.type), span.start, span.end)
-            }
-        }
+        val result = AnnotatedString(
+            text = plain,
+            spanStyles = spans.map { span ->
+                AnnotatedString.Range(
+                    palette.styleFor(span.type),
+                    span.start,
+                    span.end,
+                )
+            },
+        )
         cachedText = plain
         cachedResult = result
         return TransformedText(result, OffsetMapping.Identity)

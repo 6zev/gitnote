@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -74,6 +76,21 @@ fun FastScrollThumb(
     onDragStart: () -> Unit = {},
 ) {
     var dragging by remember { mutableStateOf(false) }
+    // Drag events arrive faster than the content can follow (each one used
+    // to move the caret and relayout a highlighted file): coalesce them to
+    // meaningful fraction steps, always delivering the final position.
+    val dragGate = remember { DragGate() }
+    fun sendDragFraction(f: Float, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        dragGate.pending = f
+        if (force || abs(f - dragGate.lastSent) >= 0.0015f ||
+            now - dragGate.lastSentAt >= 32
+        ) {
+            dragGate.lastSent = f
+            dragGate.lastSentAt = now
+            onDragFraction(f)
+        }
+    }
     var pressed by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(true) }
     val density = LocalDensity.current
@@ -148,13 +165,16 @@ fun FastScrollThumb(
                         onDragStart = { offset ->
                             dragging = true
                             onDragStart()
-                            onDragFraction(fractionForY(offset.y))
+                            sendDragFraction(fractionForY(offset.y), force = true)
                         },
-                        onDragEnd = { dragging = false },
+                        onDragEnd = {
+                            dragging = false
+                            sendDragFraction(dragGate.pending, force = true)
+                        },
                         onDragCancel = { dragging = false },
                     ) { change, _ ->
                         change.consume()
-                        onDragFraction(fractionForY(change.position.y))
+                        sendDragFraction(fractionForY(change.position.y))
                     }
                 }
         )
@@ -185,6 +205,7 @@ fun FastScrollThumb(
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .wrapContentWidth(Alignment.End, unbounded = true)
                     .offset {
                         IntOffset(
                             x = with(density) { (-40).dp.roundToPx() },
@@ -204,4 +225,11 @@ fun FastScrollThumb(
             }
         }
     }
+}
+
+
+private class DragGate {
+    var lastSent: Float = -1f
+    var lastSentAt: Long = 0L
+    var pending: Float = 0f
 }
