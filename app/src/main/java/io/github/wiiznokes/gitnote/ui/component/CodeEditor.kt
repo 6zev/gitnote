@@ -66,17 +66,29 @@ class CodeEditorState {
         val et = editText ?: return
         val layout = et.layout ?: return
         val max = maxScroll()
-        isScrollable = max > 0
-        fraction = if (max > 0) {
+        // Scroll events fire per frame: only write state when the value
+        // actually moved enough to see, otherwise every frame recomposes
+        // the thumb (and restarts its animations) for nothing.
+        val newScrollable = max > 0
+        if (isScrollable != newScrollable) isScrollable = newScrollable
+        val newFraction = if (max > 0) {
             (et.scrollY.toFloat() / max).coerceIn(0f, 1f)
         } else {
             0f
         }
+        if (kotlin.math.abs(newFraction - fraction) > 0.001f ||
+            newFraction == 0f || newFraction == 1f
+        ) {
+            fraction = newFraction
+        }
         val contentHeight = layout.height + et.paddingTop + et.paddingBottom
-        thumbFraction = if (contentHeight > 0) {
+        val newThumbFraction = if (contentHeight > 0) {
             (et.height.toFloat() / contentHeight).coerceIn(0.02f, 1f)
         } else {
             0.12f
+        }
+        if (kotlin.math.abs(newThumbFraction - thumbFraction) > 0.001f) {
+            thumbFraction = newThumbFraction
         }
         val pending = pendingFraction
         if (pending != null && max > 0) {
@@ -254,10 +266,11 @@ fun CodeEditor(
             editText.setTextColor(colorScheme.onBackground.toArgb())
             editText.highlightColor =
                 colorScheme.primary.copy(alpha = 0.3f).toArgb()
-            val currentText = editText.text?.toString() ?: ""
-            if (currentText.length != value.text.length ||
-                currentText != value.text
-            ) {
+            val editableNow = editText.text
+            val textDiffers = editableNow == null ||
+                editableNow.length != value.text.length ||
+                editableNow.toString() != value.text
+            if (textDiffers) {
                 // External change (undo/redo, replace-all, insert, load).
                 setApplying(true)
                 editText.setText(value.text)

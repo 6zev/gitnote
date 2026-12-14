@@ -7,9 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +18,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -84,10 +88,11 @@ class CodeViewerState {
  * thousands of lines/spans. Here each line is a lazy item: only visible
  * lines compose and draw, scrolling is the lazy list's own, and the thumb
  * jumps by line index. Highlight spans are computed off the main thread
- * and baked into per-line [AnnotatedString]s there too. Long-press
- * selection/copy works through [SelectionContainer] over visible lines,
- * and nothing here can raise the keyboard while locked.
+ * and baked into per-line [AnnotatedString]s there too. Long-pressing a
+ * line copies it (a SelectionContainer over the lazy list cost scroll
+ * frames), and nothing here can raise the keyboard while locked.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CodeViewer(
     text: String,
@@ -185,24 +190,44 @@ fun CodeViewer(
         }
     }
 
-    SelectionContainer {
-        LazyColumn(
-            state = state.listState,
-            modifier = modifier.background(colorScheme.background),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-        ) {
-            itemsIndexed(displayLines) { _, line ->
-                Text(
-                    text = line,
-                    color = colorScheme.onBackground,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 16.sp,
-                    lineHeight = 23.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 32.dp),
-                )
-            }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val lineStyle = androidx.compose.runtime.remember(colorScheme) {
+        TextStyle(
+            color = colorScheme.onBackground,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 16.sp,
+            lineHeight = 23.sp,
+        )
+    }
+    LazyColumn(
+        state = state.listState,
+        modifier = modifier.background(colorScheme.background),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+    ) {
+        itemsIndexed(
+            displayLines,
+            key = { index, _ -> index },
+            contentType = { _, _ -> "line" },
+        ) { _, line ->
+            BasicText(
+                text = line,
+                style = lineStyle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            clipboard.setText(line)
+                            android.widget.Toast.makeText(
+                                context,
+                                "Copied line",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                    .padding(start = 16.dp, end = 32.dp),
+            )
         }
     }
 }
