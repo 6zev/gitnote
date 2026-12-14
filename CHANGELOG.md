@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.4]
+
 ### Added
 
 - a draggable fast-scroll thumb on the right edge of the notes grid and list, with a percent bubble while dragging
