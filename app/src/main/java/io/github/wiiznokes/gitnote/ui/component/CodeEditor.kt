@@ -176,7 +176,7 @@ fun CodeEditor(
         settledText,
         extension,
     ) {
-        value = withContext(Dispatchers.Default) {
+        this.value = withContext(Dispatchers.Default) {
             highlightCode(settledText, extension)
         }
     }
