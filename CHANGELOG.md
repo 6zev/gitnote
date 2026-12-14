@@ -11,7 +11,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- scrolling a long code file no longer stutters frame by frame: adjacent highlight spans are merged into fewer, longer spans, the fast-scroll thumb only updates when its position visibly moves, and its auto-hide timer no longer restarts an effect on every scroll frame
+- scrolling a long code file no longer stutters frame by frame: adjacent highlight spans are merged into fewer, longer spans, the fast-scroll thumb only updates when its position visibly moves, and its auto-hide timer no longer restarts an effect on every scroll frame; while dragging, the thumb and its percent bubble follow the finger instead of the content's estimated position, and the locked viewer drops its selection container (long-press a line to copy it) for lighter line rendering
 
 ## [26.12.8]
 

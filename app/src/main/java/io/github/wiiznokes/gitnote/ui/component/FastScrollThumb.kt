@@ -84,11 +84,17 @@ fun FastScrollThumb(
     onDragStart: () -> Unit = {},
 ) {
     var dragging by remember { mutableStateOf(false) }
+    // While dragging, the thumb follows the finger, not the content's
+    // estimated fraction: lazy layouts estimate total height from measured
+    // items, so the content fraction jumps around mid-drag and the thumb
+    // fought the finger (bubble % not matching where the thumb sat).
+    var dragFraction by remember { mutableStateOf(0f) }
     // Drag events arrive faster than the content can follow (each one used
     // to move the caret and relayout a highlighted file): coalesce them to
     // meaningful fraction steps, always delivering the final position.
     val dragGate = remember { DragGate() }
     fun sendDragFraction(f: Float, force: Boolean = false) {
+        dragFraction = f
         val now = System.currentTimeMillis()
         dragGate.pending = f
         if (force || abs(f - dragGate.lastSent) >= 0.0015f ||
@@ -190,7 +196,7 @@ fun FastScrollThumb(
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         onDragStart()
-                        onDragFraction(fractionForY(offset.y))
+                        sendDragFraction(fractionForY(offset.y), force = true)
                     }
                 }
                 .pointerInput(Unit) {
@@ -212,7 +218,9 @@ fun FastScrollThumb(
                 }
         )
 
-        val thumbOffsetY = (fraction.coerceIn(0f, 1f) * travelPx).roundToInt()
+        val displayFraction = if (dragging) dragFraction else fraction
+        val thumbOffsetY = (displayFraction.coerceIn(0f, 1f) * travelPx)
+            .roundToInt()
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -251,7 +259,7 @@ fun FastScrollThumb(
                 shadowElevation = 4.dp,
             ) {
                 Text(
-                    text = label,
+                    text = "${(dragFraction * 100).roundToInt()}%",
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
