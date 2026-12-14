@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.ScrollIndicatorState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -50,6 +52,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -74,6 +77,7 @@ import androidx.paging.compose.itemKey
 import io.github.wiiznokes.gitnote.R
 import io.github.wiiznokes.gitnote.data.room.Note
 import io.github.wiiznokes.gitnote.ui.component.CustomDropDown
+import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.CustomDropDownModel
 import io.github.wiiznokes.gitnote.ui.model.EditType
 import io.github.wiiznokes.gitnote.ui.model.FileExtension
@@ -84,6 +88,8 @@ import io.github.wiiznokes.gitnote.ui.component.AttachmentThumbnail
 import io.github.wiiznokes.gitnote.ui.model.notePreviewContent
 import io.github.wiiznokes.gitnote.ui.screen.app.DrawerScreen
 import io.github.wiiznokes.gitnote.ui.viewmodel.GridViewModel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 
 private const val TAG = "GridScreen"
@@ -284,8 +290,6 @@ private fun GridView(
 
     Box {
 
-        // todo: scroll even when there is nothing to scroll
-        // todo: add scroll bar
 
         val commonModifier = Modifier
             .fillMaxSize()
@@ -360,6 +364,26 @@ private fun GridView(
                     onTogglePin = onTogglePin,
                 )
             }
+        }
+
+        // fast-scroll thumb for the notes grid/list, clear of the search
+        // bar above and the FABs below
+        val thumbModifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(
+                top = topBarHeight + padding.calculateTopPadding() + 8.dp,
+                bottom = 104.dp,
+                end = 2.dp,
+            )
+        when (noteViewType) {
+            NoteViewType.Grid -> GridFastScroll(
+                state = vm.gridScrollState,
+                modifier = thumbModifier,
+            )
+            NoteViewType.List -> ListFastScroll(
+                state = vm.listScrollState,
+                modifier = thumbModifier,
+            )
         }
 
         // fix me: https://stackoverflow.com/questions/74594418/pullrefreshindicator-overlaps-with-scrollabletabrow
@@ -746,5 +770,86 @@ internal fun TagFilterChip(tag: String, onClear: () -> Unit) {
             )
         },
         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * Fast-scroll thumb for the notes grid. Reads layout info in this leaf
+ * only, so scrolling recomposes the thumb, not the whole grid. Position
+ * comes from the state's [ScrollIndicatorState] (Compose's own estimate
+ * for lazy layouts); dragging jumps by item index among the notes paging
+ * has loaded so far.
+ */
+@Composable
+private fun GridFastScroll(
+    state: LazyStaggeredGridState,
+    modifier: Modifier = Modifier,
+) {
+    val layoutInfo = state.layoutInfo
+    val scope = rememberCoroutineScope()
+    NotesFastScroll(
+        totalItems = layoutInfo.totalItemsCount,
+        visibleItems = layoutInfo.visibleItemsInfo.size,
+        indicator = state.scrollIndicatorState,
+        firstVisibleIndex = state.firstVisibleItemIndex,
+        onScrollToIndex = { index ->
+            scope.launch { state.scrollToItem(index) }
+        },
+        modifier = modifier,
+    )
+}
+
+/** Fast-scroll thumb for the notes list; see [GridFastScroll]. */
+@Composable
+private fun ListFastScroll(
+    state: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    val layoutInfo = state.layoutInfo
+    val scope = rememberCoroutineScope()
+    NotesFastScroll(
+        totalItems = layoutInfo.totalItemsCount,
+        visibleItems = layoutInfo.visibleItemsInfo.size,
+        indicator = state.scrollIndicatorState,
+        firstVisibleIndex = state.firstVisibleItemIndex,
+        onScrollToIndex = { index ->
+            scope.launch { state.scrollToItem(index) }
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun NotesFastScroll(
+    totalItems: Int,
+    visibleItems: Int,
+    indicator: ScrollIndicatorState?,
+    firstVisibleIndex: Int,
+    onScrollToIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (totalItems <= visibleItems || visibleItems == 0) return
+    val maxFirstIndex = (totalItems - visibleItems).coerceAtLeast(1)
+    val fraction = if (indicator != null && indicator.contentSize > indicator.viewportSize) {
+        indicator.scrollOffset.toFloat() /
+            (indicator.contentSize - indicator.viewportSize)
+    } else {
+        firstVisibleIndex.toFloat() / maxFirstIndex
+    }.coerceIn(0f, 1f)
+    val thumbFraction = if (indicator != null && indicator.contentSize > 0) {
+        indicator.viewportSize.toFloat() / indicator.contentSize
+    } else {
+        visibleItems.toFloat() / totalItems
+    }
+    FastScrollThumb(
+        fraction = fraction,
+        thumbFraction = thumbFraction,
+        label = "${(fraction * 100).roundToInt()}%",
+        onDragFraction = { f ->
+            onScrollToIndex(
+                (f * maxFirstIndex).roundToInt().coerceIn(0, totalItems - 1)
+            )
+        },
+        modifier = modifier,
     )
 }

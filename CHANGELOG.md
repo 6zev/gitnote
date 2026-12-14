@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- a draggable fast-scroll thumb on the right edge of the notes grid and list, with a percent bubble while dragging
+
+### Fixed
+
+- the editor fast-scroll thumb now follows the actual scroll position instead of the caret: scrolling through a locked file by hand no longer leaves it stuck at the top. It is also slimmer and translucent at rest (no full-height track line), sized by the visible share of the file, and only fills with colour and grip marks while dragged
+
 ## [26.12.3]
 
 ### Added
