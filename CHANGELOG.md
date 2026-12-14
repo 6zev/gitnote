@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- locked code viewer is now virtualized by line: only visible lines compose/draw, so scrolling and fast-scroll thumb dragging on a long highlighted file no longer ghost, stutter or land erratically, and tapping locked text no longer raises the keyboard. Highlight spans are baked into per-line text off the main thread; long-press selection/copy, find/outline jumps and lock position restore are kept
+
 ## [26.12.6]
 
 ### Fixed

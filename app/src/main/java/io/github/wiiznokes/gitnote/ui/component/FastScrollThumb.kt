@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,13 +96,25 @@ fun FastScrollThumb(
     var visible by remember { mutableStateOf(true) }
     val density = LocalDensity.current
 
-    // Show on any movement or touch, fade out once idle. Fraction changes
-    // restart the effect, so a fling keeps the thumb up until it settles.
+    // Show on any movement or touch, fade out once idle. Movement only
+    // stamps the time (a fling changes fraction every frame; restarting a
+    // delay effect per frame was wasted work on the scroll path), and one
+    // polling loop hides the thumb once it has been idle long enough.
+    var lastMoveAt by remember {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
     LaunchedEffect(fraction, dragging, pressed) {
+        lastMoveAt = System.currentTimeMillis()
         visible = true
-        if (!dragging && !pressed) {
-            delay(AUTO_HIDE_DELAY_MS)
-            visible = false
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(200)
+            if (!dragging && !pressed &&
+                System.currentTimeMillis() - lastMoveAt >= AUTO_HIDE_DELAY_MS
+            ) {
+                visible = false
+            }
         }
     }
 
