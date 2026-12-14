@@ -98,6 +98,7 @@ import io.github.wiiznokes.gitnote.manager.fractionOffset
 import io.github.wiiznokes.gitnote.manager.offsetFraction
 import io.github.wiiznokes.gitnote.manager.parseOutline
 import io.github.wiiznokes.gitnote.ui.component.CodeViewer
+import io.github.wiiznokes.gitnote.ui.component.CodeViewerFastScroll
 import io.github.wiiznokes.gitnote.ui.component.CodeViewerState
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
@@ -207,7 +208,7 @@ fun EditScreen(
         EditorScrollTracker()
     }
 
-    // locked code files render in a native viewer (see CodeViewer): the
+    // locked code files render in a virtualized line viewer (see CodeViewer): the
     // Compose field with thousands of highlight spans ghosted on scroll
     val codeViewerState = remember(vm.previousNote.relativePath) {
         CodeViewerState()
@@ -917,7 +918,7 @@ private fun WikiLinkAutocomplete(vm: MarkDownVM) {
 }
 
 /**
- * Locked code file body: native viewer leaf, reads the content state here
+ * Locked code file body: virtualized viewer leaf, reads the content state here
  * so the rest of the screen does not recompose on text changes.
  */
 @Composable
@@ -936,23 +937,6 @@ private fun LockedCodeContent(
         extension = vm.previousNote.fileExtension().text,
         state = state,
         modifier = Modifier.fillMaxSize(),
-    )
-}
-
-/** Fast-scroll thumb for the locked code viewer (real native scroll). */
-@Composable
-private fun CodeViewerFastScroll(
-    state: CodeViewerState,
-    modifier: Modifier = Modifier,
-) {
-    if (!state.isScrollable) return
-    val fraction = state.fraction
-    FastScrollThumb(
-        fraction = fraction,
-        thumbFraction = state.thumbFraction,
-        label = "${(fraction * 100).roundToInt()}%",
-        onDragFraction = { f -> state.scrollToFraction(f) },
-        modifier = modifier,
     )
 }
 
