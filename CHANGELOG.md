@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- MT Manager-style syntax highlighting in the editor for code files (Python, JS/TS, Kotlin/Java, C/C++, Go, Rust, shell, SQL, JSON, YAML/TOML, HTML/XML, CSS, diff and more): orange keywords, green strings, blue numbers, grey italic comments, amber function names, purple builtins, with a light-theme variant. It applies while editing and while locked for reading/copying, only adds span styles so caret/selection are unchanged, and files over 300k characters stay plain to avoid rescanning lag
+
+### Changed
+
+- the fast-scroll thumb (editor, locked preview, notes grid/list) now follows the MT Manager style: a slim neutral-grey pill with no track or grip marks that shows while scrolling or touching the right edge and fades out about a second after stopping. The touch area stays active while it is hidden, so pressing or dragging along the right edge still jumps/fast-scrolls and brings the thumb back
+
 ## [26.12.4]
 
 ### Added
