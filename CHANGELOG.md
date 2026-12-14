@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.6]
+
 ### Fixed
 
 - scrolling a long highlighted code file no longer ghosts/stutters: locked code files now render in a native selectable viewer that only draws visible lines (long-press copy, fast-scroll thumb and find/outline jumps kept), while the editor drops syntax colours during scrolling and settles them 250ms after typing stops instead of rescanning on every keystroke. The fast-scroll percent bubble also no longer wraps vertically inside the thumb hit area, and thumb drag events are coalesced
