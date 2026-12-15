@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- dragging the fast-scroll thumb in the code editor no longer ghosts and stutters: the coloured window now shifts at most every 120ms during fast scrolls and always settles coloured at the resting position, instead of removing and re-adding hundreds of spans on every drag frame
+
 ## [26.12.12]
 
 ### Fixed
