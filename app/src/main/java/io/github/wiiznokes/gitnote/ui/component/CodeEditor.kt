@@ -123,6 +123,7 @@ class CodeEditorState {
                 codeEt?.applyingExternal = false
             }
         }
+        (et as? CodeEditText)?.stopFling()
         et.scrollTo(0, targetY)
         // Large jumps leave stale pixels in the hardware layer; force a
         // clean full redraw instead of a partial dirty-region update.
@@ -387,6 +388,12 @@ private class CodeEditText(context: Context) : EditText(context) {
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    /** Kill any running fling so a thumb jump is not overridden. */
+    fun stopFling() {
+        if (!scroller.isFinished) scroller.abortAnimation()
+        touchScrolling = false
     }
 
     override fun computeScroll() {
