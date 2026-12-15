@@ -131,6 +131,38 @@ private class CodeEditText(context: Context) : EditText(context) {
     /** True while Compose pushes a change in; suppresses echo callbacks. */
     var applyingExternal = false
 
+    /** Identity of the span list currently applied, to skip rescans. */
+    var appliedSpans: List<CodeSpan>? = null
+
+    /** Offset window the applied spans cover (visible region ± margin). */
+    var windowStart: Int = 0
+    var windowEnd: Int = 0
+
+    /** Visible offset range, or null before first layout. */
+    fun visibleOffsets(): Pair<Int, Int>? {
+        val layout = layout ?: return null
+        if (height == 0) return null
+        val firstLine = layout.getLineForVertical(scrollY)
+        val lastLine = layout.getLineForVertical(scrollY + height)
+        return layout.getLineStart(firstLine) to layout.getLineEnd(lastLine)
+    }
+
+    /** True when the visible region is leaving the coloured window. */
+    fun windowNeedsShift(): Boolean {
+        val (visibleStart, visibleEnd) = visibleOffsets() ?: return false
+        val margin = (windowEnd - windowStart) / 4
+        return visibleStart < windowStart + margin ||
+            visibleEnd > windowEnd - margin
+    }
+
+    /** Last text object seen from Compose, to skip whole-file compares. */
+    var lastKnownText: String? = null
+
+    /** Last theme colours pushed in, to skip redundant setters. */
+    var lastBackgroundArgb: Int = 0
+    var lastTextArgb: Int = 0
+    var lastHighlightArgb: Int = 0
+
     override fun onScrollChanged(
         horiz: Int,
         vert: Int,
@@ -183,6 +215,18 @@ fun CodeEditor(
             settledText = value.text
         }
     }
+    // Only the visible region (plus a margin) carries colour spans, the
+    // way MT Manager / QuickEdit render: thousands of spans over the
+    // whole file made edit-mode scrolling stutter while read mode
+    // (visible lines only) stayed smooth, and colours stay on screen
+    // while scrolling because the window slides with the viewport.
+    var windowTick by androidx.compose.runtime.remember {
+        mutableStateOf(0)
+    }
+    // read so a tick recomposes and the AndroidView update shifts window
+    @Suppress("UNUSED_EXPRESSION")
+    windowTick
+
     val spans by produceState<List<CodeSpan>>(
         initialValue = emptyList(),
         settledText,
@@ -251,7 +295,10 @@ fun CodeEditor(
                         onSelectionChange(TextRange(start, end))
                     }
                 }
-                onScrollChangedCallback = { state.update() }
+                onScrollChangedCallback = {
+                    state.update()
+                    if (windowNeedsShift()) windowTick++
+                }
                 addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                     state.update()
                 }
@@ -262,14 +309,31 @@ fun CodeEditor(
             fun setApplying(v: Boolean) {
                 editText.applyingExternal = v
             }
-            editText.setBackgroundColor(colorScheme.background.toArgb())
-            editText.setTextColor(colorScheme.onBackground.toArgb())
-            editText.highlightColor =
+            val backgroundArgb = colorScheme.background.toArgb()
+            if (editText.lastBackgroundArgb != backgroundArgb) {
+                editText.lastBackgroundArgb = backgroundArgb
+                editText.setBackgroundColor(backgroundArgb)
+            }
+            val textArgb = colorScheme.onBackground.toArgb()
+            if (editText.lastTextArgb != textArgb) {
+                editText.lastTextArgb = textArgb
+                editText.setTextColor(textArgb)
+            }
+            val highlightArgb =
                 colorScheme.primary.copy(alpha = 0.3f).toArgb()
+            if (editText.lastHighlightArgb != highlightArgb) {
+                editText.lastHighlightArgb = highlightArgb
+                editText.highlightColor = highlightArgb
+            }
             val editableNow = editText.text
+            // Identity first: the string the watcher reported is the same
+            // object Compose hands back, so most updates skip comparing
+            // the whole file.
             val textDiffers = editableNow == null ||
-                editableNow.length != value.text.length ||
-                editableNow.toString() != value.text
+                (value.text !== editText.lastKnownText &&
+                    (editableNow.length != value.text.length ||
+                        editableNow.toString() != value.text))
+            if (!textDiffers) editText.lastKnownText = value.text
             if (textDiffers) {
                 // External change (undo/redo, replace-all, insert, load).
                 setApplying(true)
@@ -280,6 +344,10 @@ fun CodeEditor(
                     .coerceIn(start, value.text.length)
                 editText.setSelection(start, end)
                 setApplying(false)
+                editText.lastKnownText = value.text
+                editText.appliedSpans = null
+                editText.windowStart = 0
+                editText.windowEnd = 0
                 editText.post { state.update() }
             } else if (
                 editText.selectionStart != value.selection.start ||
@@ -293,48 +361,76 @@ fun CodeEditor(
                 editText.setSelection(start, end)
                 setApplying(false)
             }
-            // Swap highlight spans when they no longer match the settled
-            // text. Span-only changes do not fire the TextWatcher.
+            // Apply colour spans for the visible window only. The window
+            // is the viewport plus a generous margin, shifted as the
+            // user scrolls; identity checks keep this block from
+            // rescanning the whole file on every update.
             val editable = editText.text
-            if (editable != null && settledText == value.text) {
-                val existing = editable.getSpans(
-                    0,
-                    editable.length,
+            if (editable != null && settledText == value.text &&
+                (editText.appliedSpans !== spans ||
+                    editText.windowNeedsShift())
+            ) {
+                val layout = editText.layout
+                val visible = editText.visibleOffsets()
+                val desiredStart: Int
+                val desiredEnd: Int
+                if (layout != null && visible != null) {
+                    val firstLine = layout.getLineForVertical(editText.scrollY)
+                    val lastLine = layout.getLineForVertical(
+                        editText.scrollY + editText.height
+                    )
+                    val fromLine = (firstLine - WINDOW_MARGIN_LINES)
+                        .coerceAtLeast(0)
+                    val toLine = (lastLine + WINDOW_MARGIN_LINES)
+                        .coerceAtMost(layout.lineCount - 1)
+                    desiredStart = layout.getLineStart(fromLine)
+                    desiredEnd = layout.getLineEnd(toLine)
+                } else {
+                    desiredStart = 0
+                    desiredEnd = editable.length
+                }
+                setApplying(true)
+                for (span in editable.getSpans(
+                    editText.windowStart,
+                    editText.windowEnd,
                     ForegroundColorSpan::class.java,
-                )
-                if (existing.size != spans.size) {
-                    setApplying(true)
-                    for (span in existing) editable.removeSpan(span)
-                    for (span in editable.getSpans(
-                        0,
-                        editable.length,
-                        StyleSpan::class.java,
-                    )) {
-                        editable.removeSpan(span)
-                    }
-                    for (span in spans) {
-                        val start = span.start.coerceIn(0, editable.length)
-                        val end = span.end.coerceIn(start, editable.length)
-                        if (end <= start) continue
+                )) {
+                    editable.removeSpan(span)
+                }
+                for (span in editable.getSpans(
+                    editText.windowStart,
+                    editText.windowEnd,
+                    StyleSpan::class.java,
+                )) {
+                    editable.removeSpan(span)
+                }
+                for (span in spans) {
+                    if (span.end <= desiredStart) continue
+                    if (span.start >= desiredEnd) break
+                    val start = span.start.coerceIn(desiredStart, desiredEnd)
+                    val end = span.end.coerceIn(start, desiredEnd)
+                    if (end <= start) continue
+                    editable.setSpan(
+                        ForegroundColorSpan(
+                            codeTokenColor(span.type, dark).toArgb()
+                        ),
+                        start,
+                        end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    if (span.type == CodeTokenType.COMMENT) {
                         editable.setSpan(
-                            ForegroundColorSpan(
-                                codeTokenColor(span.type, dark).toArgb()
-                            ),
+                            StyleSpan(Typeface.ITALIC),
                             start,
                             end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                         )
-                        if (span.type == CodeTokenType.COMMENT) {
-                            editable.setSpan(
-                                StyleSpan(Typeface.ITALIC),
-                                start,
-                                end,
-                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                            )
-                        }
                     }
-                    setApplying(false)
                 }
+                editText.appliedSpans = spans
+                editText.windowStart = desiredStart
+                editText.windowEnd = desiredEnd
+                setApplying(false)
             }
         },
     )
@@ -358,3 +454,5 @@ fun CodeEditorFastScroll(
         onDragStart = onDragStart,
     )
 }
+
+private const val WINDOW_MARGIN_LINES = 250
