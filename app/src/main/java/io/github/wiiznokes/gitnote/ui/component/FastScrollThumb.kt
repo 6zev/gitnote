@@ -82,6 +82,7 @@ fun FastScrollThumb(
     modifier: Modifier = Modifier,
     thumbFraction: Float = 0.12f,
     onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
 ) {
     var dragging by remember { mutableStateOf(false) }
     // While dragging, the thumb follows the finger, not the content's
@@ -197,6 +198,7 @@ fun FastScrollThumb(
                     detectTapGestures { offset ->
                         onDragStart()
                         sendDragFraction(fractionForY(offset.y), force = true)
+                        onDragEnd()
                     }
                 }
                 .pointerInput(Unit) {
@@ -209,8 +211,12 @@ fun FastScrollThumb(
                         onDragEnd = {
                             dragging = false
                             sendDragFraction(dragGate.pending, force = true)
+                            onDragEnd()
                         },
-                        onDragCancel = { dragging = false },
+                        onDragCancel = {
+                            dragging = false
+                            onDragEnd()
+                        },
                     ) { change, _ ->
                         change.consume()
                         sendDragFraction(fractionForY(change.position.y))

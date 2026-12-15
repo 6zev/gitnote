@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- dragging the fast-scroll thumb in edit mode now moves only the thumb and its percent bubble, and releasing jumps once to the target: live scrubbing redrew the native editor every drag frame and ghosted overlapping text, while the locked viewer was already fine
+
 ## [26.12.15]
 
 ### Fixed
