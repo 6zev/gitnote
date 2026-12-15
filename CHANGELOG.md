@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.11]
+
 ### Fixed
 
 - swiping in the code editor now scrolls the file with fling, like MT Manager/QuickEdit: a quick vertical drag scrolls instead of dragging the caret, while a tap still places the caret and a long press still starts text selection
