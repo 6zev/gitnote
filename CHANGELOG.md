@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.14]
+
 ### Fixed
 
 - dragging the fast-scroll thumb in the code editor works again: the caret now moves to the target line with the jump, instead of EditText snapping the scroll straight back to the caret so the drag appeared to do nothing
