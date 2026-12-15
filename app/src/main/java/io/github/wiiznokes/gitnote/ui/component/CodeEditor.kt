@@ -115,10 +115,18 @@ class CodeEditorState {
             val offset = layout.getLineStart(line)
                 .coerceIn(0, et.text?.length ?: 0)
             if (et.selectionStart != offset || et.selectionEnd != offset) {
+                // Suppress the selection callback: reporting every drag
+                // frame recomposed the whole screen and ghosted the text.
+                val codeEt = et as? CodeEditText
+                codeEt?.applyingExternal = true
                 et.setSelection(offset)
+                codeEt?.applyingExternal = false
             }
         }
         et.scrollTo(0, targetY)
+        // Large jumps leave stale pixels in the hardware layer; force a
+        // clean full redraw instead of a partial dirty-region update.
+        et.invalidate()
     }
 
     /** Move caret to [offset] and scroll its line to the top. */
@@ -242,6 +250,7 @@ private class CodeEditText(context: Context) : EditText(context) {
         windowStart = desiredStart
         windowEnd = desiredEnd
         applyingExternal = false
+        invalidate()
     }
 
     /** Visible offset range, or null before first layout. */
