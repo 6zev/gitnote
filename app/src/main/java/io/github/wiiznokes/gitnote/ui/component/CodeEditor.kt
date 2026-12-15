@@ -9,6 +9,10 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import android.view.ViewGroup
 import android.widget.EditText
 import androidx.compose.material3.MaterialTheme
@@ -162,6 +166,110 @@ private class CodeEditText(context: Context) : EditText(context) {
     var lastBackgroundArgb: Int = 0
     var lastTextArgb: Int = 0
     var lastHighlightArgb: Int = 0
+
+    // Touch scrolling like MT Manager/QuickEdit: a vertical drag scrolls
+    // the content with fling. Plain EditText eats the drag to move the
+    // caret/selection, so a hard swipe barely moved the file. A tap
+    // still places the caret and a long press (held before moving)
+    // still starts selection, because scroll mode only engages on a
+    // quick vertical drag past the touch slop.
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+    private var downY = 0f
+    private var downTime = 0L
+    private var lastY = 0f
+    private var touchScrolling = false
+
+    private fun maxScrollY(): Int {
+        val layout = layout ?: return 0
+        val contentHeight = layout.height + paddingTop + paddingBottom
+        return (contentHeight - height).coerceAtLeast(0)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                scroller.forceFinished(true)
+                downY = event.y
+                lastY = event.y
+                downTime = event.eventTime
+                touchScrolling = false
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()
+                velocityTracker?.addMovement(event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(event)
+                if (!touchScrolling) {
+                    val slop = ViewConfiguration.get(context)
+                        .scaledTouchSlop
+                    val heldLong = event.eventTime - downTime > 350
+                    if (!heldLong &&
+                        kotlin.math.abs(event.y - downY) > slop
+                    ) {
+                        touchScrolling = true
+                        // cancel the caret/selection gesture EditText
+                        // started, so it does not fight the scroll
+                        val cancel = MotionEvent.obtain(event)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.onTouchEvent(cancel)
+                        cancel.recycle()
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+                if (touchScrolling) {
+                    val dy = (lastY - event.y).roundToInt()
+                    lastY = event.y
+                    if (dy != 0) {
+                        scrollTo(
+                            0,
+                            (scrollY + dy).coerceIn(0, maxScrollY()),
+                        )
+                    }
+                    return true
+                }
+                lastY = event.y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (touchScrolling) {
+                    velocityTracker?.addMovement(event)
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val velocityY = velocityTracker?.yVelocity ?: 0f
+                    val minFling = ViewConfiguration.get(context)
+                        .scaledMinimumFlingVelocity
+                    if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        kotlin.math.abs(velocityY) > minFling
+                    ) {
+                        scroller.fling(
+                            0,
+                            scrollY,
+                            0,
+                            -velocityY.roundToInt(),
+                            0,
+                            0,
+                            0,
+                            maxScrollY(),
+                        )
+                        postInvalidateOnAnimation()
+                    }
+                    touchScrolling = false
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    return true
+                }
+                velocityTracker?.recycle()
+                velocityTracker = null
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollTo(0, scroller.currY.coerceIn(0, maxScrollY()))
+            postInvalidateOnAnimation()
+        }
+    }
 
     override fun onScrollChanged(
         horiz: Int,
