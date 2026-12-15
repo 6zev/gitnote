@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.17]
+
 ### Fixed
 
 - the edit-mode fast-scroll thumb scrubs live again, content following the finger like the locked viewer, instead of jumping only on release; the native editor now draws in software so fast scrubbing no longer leaves overlapping ghost text from stale hardware-layer pixels
