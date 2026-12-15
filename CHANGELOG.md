@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.15]
+
 ### Fixed
 
 - dragging the fast-scroll thumb no longer ghosts overlapping text: caret moves during the drag no longer report back and recompose the whole screen every frame, and large jumps force a clean full redraw
