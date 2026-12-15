@@ -149,6 +149,13 @@ class CodeEditorState {
 
 /** EditText that reports scroll/selection to the state and VM callbacks. */
 private class CodeEditText(context: Context) : EditText(context) {
+
+    init {
+        // Hardware-layer partial redraws left stale pixels behind during
+        // fast thumb scrubbing (overlapping ghost text). Software drawing
+        // only paints the visible lines and redraws cleanly.
+        setLayerType(LAYER_TYPE_SOFTWARE, null)
+    }
     var onScrollChangedCallback: (() -> Unit)? = null
     var onSelectionChangedCallback: ((Int, Int) -> Unit)? = null
 
@@ -601,23 +608,13 @@ fun CodeEditorFastScroll(
 ) {
     if (!state.isScrollable) return
     val fraction = state.fraction
-    // EditText cannot redraw fast enough for live thumb scrubbing: every
-    // drag frame ghosted overlapping text. Dragging only moves the
-    // thumb/bubble; releasing jumps once to the target.
-    var pendingFraction by androidx.compose.runtime.remember {
-        mutableStateOf<Float?>(null)
-    }
     FastScrollThumb(
         fraction = fraction,
         thumbFraction = state.thumbFraction,
         label = "${(fraction * 100).roundToInt()}%",
-        onDragFraction = { f -> pendingFraction = f },
+        onDragFraction = { f -> state.scrollToFraction(f) },
         modifier = modifier,
         onDragStart = onDragStart,
-        onDragEnd = {
-            pendingFraction?.let { state.scrollToFraction(it) }
-            pendingFraction = null
-        },
     )
 }
 
