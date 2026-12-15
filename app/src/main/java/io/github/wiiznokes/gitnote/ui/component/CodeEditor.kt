@@ -152,9 +152,25 @@ private class CodeEditText(context: Context) : EditText(context) {
      * recomposition happens, so waiting for one left newly revealed
      * lines uncoloured until the user tapped to place the caret.
      */
-    fun applyColourWindowIfNeeded() {
+    private var lastWindowShiftAt: Long = 0L
+    private val trailingWindowShift = Runnable {
+        applyColourWindowIfNeeded(force = true)
+    }
+
+    fun applyColourWindowIfNeeded(force: Boolean = false) {
         val editable = text ?: return
         if (appliedSpans === highlightSpans && !windowNeedsShift()) return
+        // Thumb drags and flings fire scroll events per frame; removing
+        // and re-adding hundreds of spans on each one made dragging the
+        // thumb ghost and stutter. Shift at most every 120ms and always
+        // schedule a trailing shift so the resting position is coloured.
+        val now = System.currentTimeMillis()
+        if (!force && now - lastWindowShiftAt < 120) {
+            removeCallbacks(trailingWindowShift)
+            postDelayed(trailingWindowShift, 130)
+            return
+        }
+        lastWindowShiftAt = now
         val layout = layout
         val visible = visibleOffsets()
         val desiredStart: Int
@@ -549,7 +565,7 @@ fun CodeEditor(
             if (settledText == value.text) {
                 editText.highlightSpans = spans
                 editText.highlightDark = dark
-                editText.applyColourWindowIfNeeded()
+                editText.applyColourWindowIfNeeded(force = true)
             }
         },
     )
