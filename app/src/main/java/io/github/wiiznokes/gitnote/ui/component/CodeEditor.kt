@@ -601,13 +601,23 @@ fun CodeEditorFastScroll(
 ) {
     if (!state.isScrollable) return
     val fraction = state.fraction
+    // EditText cannot redraw fast enough for live thumb scrubbing: every
+    // drag frame ghosted overlapping text. Dragging only moves the
+    // thumb/bubble; releasing jumps once to the target.
+    var pendingFraction by androidx.compose.runtime.remember {
+        mutableStateOf<Float?>(null)
+    }
     FastScrollThumb(
         fraction = fraction,
         thumbFraction = state.thumbFraction,
         label = "${(fraction * 100).roundToInt()}%",
-        onDragFraction = { f -> state.scrollToFraction(f) },
+        onDragFraction = { f -> pendingFraction = f },
         modifier = modifier,
         onDragStart = onDragStart,
+        onDragEnd = {
+            pendingFraction?.let { state.scrollToFraction(it) }
+            pendingFraction = null
+        },
     )
 }
 
