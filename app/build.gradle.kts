@@ -44,8 +44,8 @@ android {
         applicationId = "io.github.wiiznokes.gitnote"
         minSdk = 30
 
-        versionCode = 38
-        versionName = "26.12.14"
+        versionCode = 39
+        versionName = "26.12.15"
 
         buildConfigField(
             "String",
