@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- scrolling in edit mode no longer stutters on long code files: highlight colours come off while scrolling and return once it settles, and the editor stops rescanning every span and re-comparing the whole file text on each update. Read mode was already smooth and is unchanged
+
 ## [26.12.9]
 
 ### Added

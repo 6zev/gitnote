@@ -131,6 +131,17 @@ private class CodeEditText(context: Context) : EditText(context) {
     /** True while Compose pushes a change in; suppresses echo callbacks. */
     var applyingExternal = false
 
+    /** Identity of the span list currently applied, to skip rescans. */
+    var appliedSpans: List<CodeSpan>? = null
+
+    /** Last text object seen from Compose, to skip whole-file compares. */
+    var lastKnownText: String? = null
+
+    /** Last theme colours pushed in, to skip redundant setters. */
+    var lastBackgroundArgb: Int = 0
+    var lastTextArgb: Int = 0
+    var lastHighlightArgb: Int = 0
+
     override fun onScrollChanged(
         horiz: Int,
         vert: Int,
@@ -183,6 +194,27 @@ fun CodeEditor(
             settledText = value.text
         }
     }
+    // Colour spans are dropped while scrolling and reapplied once the
+    // scroll settles: drawing thousands of spans per frame is what made
+    // edit-mode scrolling stutter while read mode (visible lines only)
+    // stayed smooth.
+    var scrolling by androidx.compose.runtime.remember {
+        mutableStateOf(false)
+    }
+    var lastScrollAt by androidx.compose.runtime.remember {
+        mutableStateOf(0L)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(150)
+            if (scrolling &&
+                System.currentTimeMillis() - lastScrollAt >= 300
+            ) {
+                scrolling = false
+            }
+        }
+    }
+
     val spans by produceState<List<CodeSpan>>(
         initialValue = emptyList(),
         settledText,
@@ -251,7 +283,11 @@ fun CodeEditor(
                         onSelectionChange(TextRange(start, end))
                     }
                 }
-                onScrollChangedCallback = { state.update() }
+                onScrollChangedCallback = {
+                    state.update()
+                    lastScrollAt = System.currentTimeMillis()
+                    if (!scrolling) scrolling = true
+                }
                 addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                     state.update()
                 }
@@ -262,14 +298,31 @@ fun CodeEditor(
             fun setApplying(v: Boolean) {
                 editText.applyingExternal = v
             }
-            editText.setBackgroundColor(colorScheme.background.toArgb())
-            editText.setTextColor(colorScheme.onBackground.toArgb())
-            editText.highlightColor =
+            val backgroundArgb = colorScheme.background.toArgb()
+            if (editText.lastBackgroundArgb != backgroundArgb) {
+                editText.lastBackgroundArgb = backgroundArgb
+                editText.setBackgroundColor(backgroundArgb)
+            }
+            val textArgb = colorScheme.onBackground.toArgb()
+            if (editText.lastTextArgb != textArgb) {
+                editText.lastTextArgb = textArgb
+                editText.setTextColor(textArgb)
+            }
+            val highlightArgb =
                 colorScheme.primary.copy(alpha = 0.3f).toArgb()
+            if (editText.lastHighlightArgb != highlightArgb) {
+                editText.lastHighlightArgb = highlightArgb
+                editText.highlightColor = highlightArgb
+            }
             val editableNow = editText.text
+            // Identity first: the string the watcher reported is the same
+            // object Compose hands back, so most updates skip comparing
+            // the whole file.
             val textDiffers = editableNow == null ||
-                editableNow.length != value.text.length ||
-                editableNow.toString() != value.text
+                (value.text !== editText.lastKnownText &&
+                    (editableNow.length != value.text.length ||
+                        editableNow.toString() != value.text))
+            if (!textDiffers) editText.lastKnownText = value.text
             if (textDiffers) {
                 // External change (undo/redo, replace-all, insert, load).
                 setApplying(true)
@@ -280,6 +333,8 @@ fun CodeEditor(
                     .coerceIn(start, value.text.length)
                 editText.setSelection(start, end)
                 setApplying(false)
+                editText.lastKnownText = value.text
+                editText.appliedSpans = null
                 editText.post { state.update() }
             } else if (
                 editText.selectionStart != value.selection.start ||
@@ -294,15 +349,41 @@ fun CodeEditor(
                 setApplying(false)
             }
             // Swap highlight spans when they no longer match the settled
-            // text. Span-only changes do not fire the TextWatcher.
+            // text. Span-only changes do not fire the TextWatcher. While
+            // scrolling the spans come off entirely and go back on after
+            // the settle delay; identity checks keep this block from
+            // rescanning the whole file on every update.
             val editable = editText.text
-            if (editable != null && settledText == value.text) {
+            if (editable != null && scrolling &&
+                editText.appliedSpans != null
+            ) {
+                setApplying(true)
+                for (span in editable.getSpans(
+                    0,
+                    editable.length,
+                    ForegroundColorSpan::class.java,
+                )) {
+                    editable.removeSpan(span)
+                }
+                for (span in editable.getSpans(
+                    0,
+                    editable.length,
+                    StyleSpan::class.java,
+                )) {
+                    editable.removeSpan(span)
+                }
+                editText.appliedSpans = null
+                setApplying(false)
+            } else if (editable != null && !scrolling &&
+                settledText == value.text &&
+                editText.appliedSpans !== spans
+            ) {
                 val existing = editable.getSpans(
                     0,
                     editable.length,
                     ForegroundColorSpan::class.java,
                 )
-                if (existing.size != spans.size) {
+                run {
                     setApplying(true)
                     for (span in existing) editable.removeSpan(span)
                     for (span in editable.getSpans(
@@ -333,6 +414,7 @@ fun CodeEditor(
                             )
                         }
                     }
+                    editText.appliedSpans = spans
                     setApplying(false)
                 }
             }
