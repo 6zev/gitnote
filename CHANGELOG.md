@@ -7,7 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- syntax colours now follow scrolling in edit mode on their own: the coloured window shifts directly from the scroll callback instead of waiting for a recomposition that never happens during a fling, so newly revealed lines are coloured without tapping to place the caret
+- syntax colours now follow scrolling in edit mode on their own: the coloured window shifts directly from the scroll callback instead of waiting for a recomposition that never happens during a fling, so newly revealed lines are coloured without tapping to place the caret; the editor also leaves the right-edge strip to the fast-scroll thumb so thumb drags are not stolen by the text gesture
 
 ## [26.12.11]
 

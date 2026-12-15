@@ -261,6 +261,13 @@ private class CodeEditText(context: Context) : EditText(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // The fast-scroll thumb owns the right-edge strip: never start a
+        // caret/scroll gesture there, or the editor steals thumb drags.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+            event.x > width - 32 * resources.displayMetrics.density
+        ) {
+            return false
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 scroller.forceFinished(true)
