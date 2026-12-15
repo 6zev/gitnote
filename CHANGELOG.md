@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- syntax colours now follow scrolling in edit mode on their own: the coloured window shifts directly from the scroll callback instead of waiting for a recomposition that never happens during a fling, so newly revealed lines are coloured without tapping to place the caret
+
 ## [26.12.11]
 
 ### Fixed

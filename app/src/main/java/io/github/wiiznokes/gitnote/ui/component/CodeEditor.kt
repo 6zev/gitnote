@@ -142,6 +142,80 @@ private class CodeEditText(context: Context) : EditText(context) {
     var windowStart: Int = 0
     var windowEnd: Int = 0
 
+    /** Full span list + palette, handed over by Compose. */
+    var highlightSpans: List<CodeSpan> = emptyList()
+    var highlightDark: Boolean = true
+
+    /**
+     * Shift the coloured window to the current viewport when needed.
+     * Runs straight from the scroll callback: during a fling no Compose
+     * recomposition happens, so waiting for one left newly revealed
+     * lines uncoloured until the user tapped to place the caret.
+     */
+    fun applyColourWindowIfNeeded() {
+        val editable = text ?: return
+        if (appliedSpans === highlightSpans && !windowNeedsShift()) return
+        val layout = layout
+        val visible = visibleOffsets()
+        val desiredStart: Int
+        val desiredEnd: Int
+        if (layout != null && visible != null) {
+            val firstLine = layout.getLineForVertical(scrollY)
+            val lastLine = layout.getLineForVertical(scrollY + height)
+            val fromLine = (firstLine - WINDOW_MARGIN_LINES)
+                .coerceAtLeast(0)
+            val toLine = (lastLine + WINDOW_MARGIN_LINES)
+                .coerceAtMost(layout.lineCount - 1)
+            desiredStart = layout.getLineStart(fromLine)
+            desiredEnd = layout.getLineEnd(toLine)
+        } else {
+            desiredStart = 0
+            desiredEnd = editable.length
+        }
+        applyingExternal = true
+        for (span in editable.getSpans(
+            windowStart,
+            windowEnd,
+            ForegroundColorSpan::class.java,
+        )) {
+            editable.removeSpan(span)
+        }
+        for (span in editable.getSpans(
+            windowStart,
+            windowEnd,
+            StyleSpan::class.java,
+        )) {
+            editable.removeSpan(span)
+        }
+        for (span in highlightSpans) {
+            if (span.end <= desiredStart) continue
+            if (span.start >= desiredEnd) break
+            val start = span.start.coerceIn(desiredStart, desiredEnd)
+            val end = span.end.coerceIn(start, desiredEnd)
+            if (end <= start) continue
+            editable.setSpan(
+                ForegroundColorSpan(
+                    codeTokenColor(span.type, highlightDark).toArgb()
+                ),
+                start,
+                end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            if (span.type == CodeTokenType.COMMENT) {
+                editable.setSpan(
+                    StyleSpan(Typeface.ITALIC),
+                    start,
+                    end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        appliedSpans = highlightSpans
+        windowStart = desiredStart
+        windowEnd = desiredEnd
+        applyingExternal = false
+    }
+
     /** Visible offset range, or null before first layout. */
     fun visibleOffsets(): Pair<Int, Int>? {
         val layout = layout ?: return null
@@ -328,12 +402,6 @@ fun CodeEditor(
     // whole file made edit-mode scrolling stutter while read mode
     // (visible lines only) stayed smooth, and colours stay on screen
     // while scrolling because the window slides with the viewport.
-    var windowTick by androidx.compose.runtime.remember {
-        mutableStateOf(0)
-    }
-    // read so a tick recomposes and the AndroidView update shifts window
-    @Suppress("UNUSED_EXPRESSION")
-    windowTick
 
     val spans by produceState<List<CodeSpan>>(
         initialValue = emptyList(),
@@ -405,7 +473,7 @@ fun CodeEditor(
                 }
                 onScrollChangedCallback = {
                     state.update()
-                    if (windowNeedsShift()) windowTick++
+                    applyColourWindowIfNeeded()
                 }
                 addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                     state.update()
@@ -469,76 +537,12 @@ fun CodeEditor(
                 editText.setSelection(start, end)
                 setApplying(false)
             }
-            // Apply colour spans for the visible window only. The window
-            // is the viewport plus a generous margin, shifted as the
-            // user scrolls; identity checks keep this block from
-            // rescanning the whole file on every update.
-            val editable = editText.text
-            if (editable != null && settledText == value.text &&
-                (editText.appliedSpans !== spans ||
-                    editText.windowNeedsShift())
-            ) {
-                val layout = editText.layout
-                val visible = editText.visibleOffsets()
-                val desiredStart: Int
-                val desiredEnd: Int
-                if (layout != null && visible != null) {
-                    val firstLine = layout.getLineForVertical(editText.scrollY)
-                    val lastLine = layout.getLineForVertical(
-                        editText.scrollY + editText.height
-                    )
-                    val fromLine = (firstLine - WINDOW_MARGIN_LINES)
-                        .coerceAtLeast(0)
-                    val toLine = (lastLine + WINDOW_MARGIN_LINES)
-                        .coerceAtMost(layout.lineCount - 1)
-                    desiredStart = layout.getLineStart(fromLine)
-                    desiredEnd = layout.getLineEnd(toLine)
-                } else {
-                    desiredStart = 0
-                    desiredEnd = editable.length
-                }
-                setApplying(true)
-                for (span in editable.getSpans(
-                    editText.windowStart,
-                    editText.windowEnd,
-                    ForegroundColorSpan::class.java,
-                )) {
-                    editable.removeSpan(span)
-                }
-                for (span in editable.getSpans(
-                    editText.windowStart,
-                    editText.windowEnd,
-                    StyleSpan::class.java,
-                )) {
-                    editable.removeSpan(span)
-                }
-                for (span in spans) {
-                    if (span.end <= desiredStart) continue
-                    if (span.start >= desiredEnd) break
-                    val start = span.start.coerceIn(desiredStart, desiredEnd)
-                    val end = span.end.coerceIn(start, desiredEnd)
-                    if (end <= start) continue
-                    editable.setSpan(
-                        ForegroundColorSpan(
-                            codeTokenColor(span.type, dark).toArgb()
-                        ),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                    if (span.type == CodeTokenType.COMMENT) {
-                        editable.setSpan(
-                            StyleSpan(Typeface.ITALIC),
-                            start,
-                            end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                        )
-                    }
-                }
-                editText.appliedSpans = spans
-                editText.windowStart = desiredStart
-                editText.windowEnd = desiredEnd
-                setApplying(false)
+            // Hand the span list to the view; it applies the visible
+            // window now and shifts it itself while scrolling.
+            if (settledText == value.text) {
+                editText.highlightSpans = spans
+                editText.highlightDark = dark
+                editText.applyColourWindowIfNeeded()
             }
         },
     )
