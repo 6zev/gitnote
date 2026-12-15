@@ -104,9 +104,21 @@ class CodeEditorState {
     fun scrollToFraction(fraction: Float) {
         val et = editText ?: return
         val max = maxScroll()
-        if (max > 0) {
-            et.scrollTo(0, (max * fraction.coerceIn(0f, 1f)).roundToInt())
+        if (max <= 0) return
+        val targetY = (max * fraction.coerceIn(0f, 1f)).roundToInt()
+        // Move the caret to the target line first: EditText keeps the
+        // caret in view, so scrolling alone snapped straight back to
+        // the caret and thumb drags appeared to do nothing.
+        val layout = et.layout
+        if (layout != null) {
+            val line = layout.getLineForVertical(targetY)
+            val offset = layout.getLineStart(line)
+                .coerceIn(0, et.text?.length ?: 0)
+            if (et.selectionStart != offset || et.selectionEnd != offset) {
+                et.setSelection(offset)
+            }
         }
+        et.scrollTo(0, targetY)
     }
 
     /** Move caret to [offset] and scroll its line to the top. */
