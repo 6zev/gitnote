@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.10]
+
 ### Fixed
 
 - scrolling in edit mode no longer stutters on long code files: only the visible region (plus a margin) carries highlight colours and the coloured window slides with the viewport, so colours stay on screen while scrolling like MT Manager/QuickEdit, and the editor stops rescanning every span and re-comparing the whole file text on each update. Read mode was already smooth and is unchanged
