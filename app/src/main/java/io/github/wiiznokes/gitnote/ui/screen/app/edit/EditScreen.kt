@@ -27,8 +27,8 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -55,6 +55,7 @@ import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -230,6 +231,26 @@ fun EditScreen(
     var showFind by rememberSaveable { mutableStateOf(false) }
     var showOutline by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    // Read mode and leaving the note must dismiss the keyboard: the
+    // native editor keeps IME focus across the mode switch, so the
+    // keyboard stayed up over the read view and even the note list.
+    fun hideKeyboard() {
+        keyboardController?.hide()
+        val imm = context.getSystemService(
+            android.content.Context.INPUT_METHOD_SERVICE
+        ) as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(
+            (context as? android.app.Activity)?.window?.decorView?.windowToken,
+            0,
+        )
+    }
+    LaunchedEffect(isReadOnlyModeActive) {
+        if (isReadOnlyModeActive) hideKeyboard()
+    }
+    DisposableEffect(Unit) {
+        onDispose { hideKeyboard() }
+    }
 
     /** Jump to a char offset: caret in the editor, fraction in preview. */
     fun jumpToOffset(offset: Int, length: Int = 0) {
@@ -541,9 +562,9 @@ fun EditScreen(
                     ) {
                         SimpleIcon(
                             imageVector = if (isReadOnlyModeActive) {
-                                Icons.Default.Lock
+                                Icons.Default.Visibility
                             } else {
-                                Icons.Default.LockOpen
+                                Icons.Default.Edit
                             },
                         )
                     }

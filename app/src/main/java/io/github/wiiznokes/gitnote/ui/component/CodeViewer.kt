@@ -49,6 +49,13 @@ class CodeViewerState {
     var pendingFraction: Float? = null
 
     internal var lineOffsets: IntArray = intArrayOf(0)
+
+    // Coloured lines cache: switching edit<->read recomputed the
+    // highlight off-main and flashed plain text first. Same text+theme
+    // reuses the baked lines instantly.
+    internal var cachedText: String? = null
+    internal var cachedDark: Boolean? = null
+    internal var cachedColoured: List<AnnotatedString>? = null
     internal var scope: CoroutineScope? = null
     private var jumpJob: Job? = null
 
@@ -121,7 +128,11 @@ fun CodeViewer(
     // off-main highlight pass finishes.
     val plainLines = remember(lines) { lines.map { AnnotatedString(it) } }
     val colouredLines by produceState<List<AnnotatedString>?>(
-        initialValue = null,
+        initialValue = if (state.cachedText == text && state.cachedDark == dark) {
+            state.cachedColoured
+        } else {
+            null
+        },
         text,
         extension,
         dark,
@@ -176,6 +187,11 @@ fun CodeViewer(
                 }
             }
         }
+    }
+    if (colouredLines != null) {
+        state.cachedText = text
+        state.cachedDark = dark
+        state.cachedColoured = colouredLines
     }
     val displayLines = colouredLines ?: plainLines
 

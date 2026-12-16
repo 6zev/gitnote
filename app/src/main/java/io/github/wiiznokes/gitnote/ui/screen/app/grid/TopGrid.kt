@@ -27,8 +27,8 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -278,9 +278,9 @@ private fun SearchBar(
                 ) {
                     SimpleIcon(
                         imageVector = if (isReadOnlyModeActive) {
-                            Icons.Default.Lock
+                            Icons.Default.Visibility
                         } else {
-                            Icons.Default.LockOpen
+                            Icons.Default.Edit
                         },
                         tint = if (isReadOnlyModeActive) {
                             MaterialTheme.colorScheme.primary
