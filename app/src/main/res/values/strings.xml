@@ -122,8 +122,8 @@
         <item quantity="other">Folders successfully deleted</item>
     </plurals>
 
-    <string name="read_only_mode_activate">Activate read only mode</string>
-    <string name="read_only_mode_deactive">Deactivate read only mode</string>
+    <string name="read_only_mode_activate">Read mode</string>
+    <string name="read_only_mode_deactive">Edit mode</string>
     <string name="authorize_gitnote_title">Fetch repositories metadata</string>
     <string name="authorize_gitnote">Authorize Gitnote and fetch repositories metadata</string>
     <string name="clone_url">Clone URL</string>

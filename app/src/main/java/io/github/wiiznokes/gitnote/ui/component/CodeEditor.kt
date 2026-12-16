@@ -51,6 +51,11 @@ class CodeEditorState {
 
     private var editText: EditText? = null
 
+    // Highlight cache: remounting the editor on unlock started from
+    // empty spans and colours flashed off until the off-main pass ran.
+    internal var cachedSpanText: String? = null
+    internal var cachedSpans: List<CodeSpan> = emptyList()
+
     /** Fraction to restore once the editor first lays out (unlocking). */
     var pendingFraction: Float? = null
 
@@ -462,13 +467,19 @@ fun CodeEditor(
     // while scrolling because the window slides with the viewport.
 
     val spans by produceState<List<CodeSpan>>(
-        initialValue = emptyList(),
+        initialValue = if (state.cachedSpanText == settledText) {
+            state.cachedSpans
+        } else {
+            emptyList()
+        },
         settledText,
         extension,
     ) {
         this.value = withContext(Dispatchers.Default) {
             highlightCode(settledText, extension)
         }
+        state.cachedSpanText = settledText
+        state.cachedSpans = this.value
     }
 
     AndroidView(

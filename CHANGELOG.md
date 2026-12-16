@@ -5,6 +5,12 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- the keyboard now dismisses when switching to read mode and when leaving the note, instead of staying up over the read view and the note list
+- lock mode is now read mode: eye/edit icons and Read mode / Edit mode labels replace the padlock
+- syntax colours no longer flash off when switching between edit and read mode: both surfaces cache the highlight for the current text and reuse it instantly
+
 ## [26.12.18]
 
 ### Fixed
