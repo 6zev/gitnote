@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.19]
+
 ### Fixed
 
 - the keyboard now dismisses when switching to read mode and when leaving the note, instead of staying up over the read view and the note list
