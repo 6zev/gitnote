@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- grabbing the fast-scroll thumb while the editor is still flinging now works: the thumb jump kills the running fling instead of being overridden by it frame after frame
+
 ## [26.12.17]
 
 ### Fixed
