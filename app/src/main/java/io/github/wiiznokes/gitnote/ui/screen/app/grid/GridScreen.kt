@@ -52,6 +52,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -522,6 +523,7 @@ private fun GridNotesView(
                 selected = gridNote.note.relativePath in selectedPaths,
                 pinned = gridNote.note.relativePath in pinnedPaths,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
                 modifier = Modifier.padding(3.dp)
             )
         }
@@ -548,6 +550,7 @@ private fun NoteCard(
     selected: Boolean,
     pinned: Boolean,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dropDownExpanded = remember {

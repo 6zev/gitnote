@@ -111,6 +111,7 @@ internal fun NoteListView(
                 selected = gridNote.note.relativePath in selectedPaths,
                 pinned = gridNote.note.relativePath in pinnedPaths,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
             )
         }
 
@@ -135,6 +136,7 @@ private fun NoteListRow(
     selected: Boolean,
     pinned: Boolean,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
 ) {
     val dropDownExpanded = remember { mutableStateOf(false) }
     val clickPosition = remember { mutableStateOf(Offset.Zero) }
