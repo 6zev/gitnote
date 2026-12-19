@@ -58,6 +58,7 @@ internal fun NoteListView(
     selectedPaths: Set<String>,
     pinnedPaths: Set<String>,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
 ) {
 
     LazyColumn(
@@ -168,6 +169,7 @@ private fun NoteListRow(
                 onOpenHistory = onOpenHistory,
                 pinned = pinned,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )

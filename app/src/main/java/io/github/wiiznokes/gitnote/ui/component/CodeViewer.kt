@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -206,8 +207,6 @@ fun CodeViewer(
         }
     }
 
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     val lineStyle = androidx.compose.runtime.remember(colorScheme) {
         TextStyle(
             color = colorScheme.onBackground,
@@ -216,34 +215,28 @@ fun CodeViewer(
             lineHeight = 23.sp,
         )
     }
-    LazyColumn(
-        state = state.listState,
-        modifier = modifier.background(colorScheme.background),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-    ) {
-        itemsIndexed(
-            displayLines,
-            key = { index, _ -> index },
-            contentType = { _, _ -> "line" },
-        ) { _, line ->
-            BasicText(
-                text = line,
-                style = lineStyle,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            clipboard.setText(line)
-                            android.widget.Toast.makeText(
-                                context,
-                                "Copied line",
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                    )
-                    .padding(start = 16.dp, end = 32.dp),
-            )
+    // SelectionContainer gives the native long-press selection handles
+    // and copy/select-all popup, like edit mode, instead of silently
+    // copying the whole line.
+    SelectionContainer {
+        LazyColumn(
+            state = state.listState,
+            modifier = modifier.background(colorScheme.background),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+        ) {
+            itemsIndexed(
+                displayLines,
+                key = { index, _ -> index },
+                contentType = { _, _ -> "line" },
+            ) { _, line ->
+                BasicText(
+                    text = line,
+                    style = lineStyle,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 32.dp),
+                )
+            }
         }
     }
 }
