@@ -52,6 +52,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -281,6 +282,18 @@ private fun GridView(
     val onSelectNote = remember(vm) {
         { note: Note -> vm.selectNote(note, add = true) }
     }
+    var moveTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<Note?>(null)
+    }
+    val moveDialogExpanded = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val onMoveNote = remember(vm) {
+        { note: Note ->
+            moveTarget = note
+            moveDialogExpanded.value = true
+        }
+    }
 
 
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
@@ -342,6 +355,7 @@ private fun GridView(
                     selectedPaths = selectedPaths,
                     pinnedPaths = pinnedPaths,
                     onTogglePin = onTogglePin,
+                    onMoveNote = onMoveNote,
                     vm = vm,
                 )
             }
@@ -365,6 +379,7 @@ private fun GridView(
                     selectedPaths = selectedPaths,
                     pinnedPaths = pinnedPaths,
                     onTogglePin = onTogglePin,
+                    onMoveNote = onMoveNote,
                 )
             }
         }
@@ -390,6 +405,14 @@ private fun GridView(
         }
 
         // fix me: https://stackoverflow.com/questions/74594418/pullrefreshindicator-overlaps-with-scrollabletabrow
+        io.github.wiiznokes.gitnote.ui.component.PickFolderDialog(
+            expanded = moveDialogExpanded,
+            onSelectedFolder = { folder ->
+                moveTarget?.let { vm.moveNote(it, folder) }
+                moveTarget = null
+            },
+        )
+
         PullRefreshIndicator(
             refreshing = isRefreshing,
             state = pullRefreshState,
@@ -423,6 +446,7 @@ private fun GridNotesView(
     selectedPaths: Set<String>,
     pinnedPaths: Set<String>,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
     vm: GridViewModel,
 ) {
 
@@ -499,6 +523,7 @@ private fun GridNotesView(
                 selected = gridNote.note.relativePath in selectedPaths,
                 pinned = gridNote.note.relativePath in pinnedPaths,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
                 modifier = Modifier.padding(3.dp)
             )
         }
@@ -525,6 +550,7 @@ private fun NoteCard(
     selected: Boolean,
     pinned: Boolean,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dropDownExpanded = remember {
@@ -582,6 +608,7 @@ private fun NoteCard(
                 onOpenHistory = onOpenHistory,
                 pinned = pinned,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )
@@ -670,6 +697,7 @@ internal fun NoteActionsDropdown(
     onOpenHistory: (String) -> Unit,
     pinned: Boolean,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
     dropDownExpanded: MutableState<Boolean>,
     clickPosition: MutableState<Offset>,
 ) {
@@ -694,6 +722,9 @@ internal fun NoteActionsDropdown(
             CustomDropDownModel(
                 text = pinText,
                 onClick = { onTogglePin(gridNote.note) }),
+            CustomDropDownModel(
+                text = "Move to folder",
+                onClick = { onMoveNote(gridNote.note) }),
             CustomDropDownModel(
                 text = historyText,
                 onClick = { onOpenHistory(gridNote.note.relativePath) }),
@@ -861,15 +892,24 @@ private fun NotesFastScroll(
     } else {
         visibleItems.toFloat() / totalItems
     }
+    // Freeze the fraction->index mapping for the whole drag: paging
+    // loads more notes mid-drag, totalItems grows, and the same finger
+    // position suddenly mapped much further, making the list jump.
+    var frozenMaxFirst by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<Int?>(null)
+    }
     FastScrollThumb(
         fraction = fraction,
         thumbFraction = thumbFraction,
         label = "${(fraction * 100).roundToInt()}%",
         onDragFraction = { f ->
+            val maxFirst = frozenMaxFirst ?: maxFirstIndex
             onScrollToIndex(
-                (f * maxFirstIndex).roundToInt().coerceIn(0, totalItems - 1)
+                (f * maxFirst).roundToInt().coerceIn(0, totalItems - 1)
             )
         },
         modifier = modifier,
+        onDragStart = { frozenMaxFirst = maxFirstIndex },
+        onDragEnd = { frozenMaxFirst = null },
     )
 }

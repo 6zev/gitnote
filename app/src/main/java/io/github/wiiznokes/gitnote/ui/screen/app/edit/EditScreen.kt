@@ -578,7 +578,7 @@ fun EditScreen(
             // is how the user reads and copies without editing by accident,
             // and edits made before locking still need a way to be saved
             // (with no edits it simply leaves the note).
-            if (vm.name.value.text.isNotEmpty()) {
+            if (vm.name.value.text.isNotEmpty() && !showFind) {
                 FloatingActionButton(
                     modifier = Modifier
                         .padding(bottom = bottomBarHeight),
@@ -701,7 +701,15 @@ fun EditScreen(
                     vm = vm,
                     isReadOnlyModeActive = isReadOnlyModeActive,
                     onJump = ::jumpToOffset,
-                    onClose = { showFind = false },
+                    onMatchesChanged = { found, current ->
+                        codeViewerState.findMatches = found
+                        codeViewerState.currentMatch = current
+                    },
+                    onClose = {
+                        showFind = false
+                        codeViewerState.findMatches = emptyList()
+                        codeViewerState.currentMatch = null
+                    },
                     onReplaced = { count ->
                         uiHelper.makeToast(
                             uiHelper.getString(R.string.replaced_count, count)
@@ -1095,6 +1103,7 @@ private fun FindReplaceBar(
     vm: TextVM,
     isReadOnlyModeActive: Boolean,
     onJump: (offset: Int, length: Int) -> Unit,
+    onMatchesChanged: (List<IntRange>, IntRange?) -> Unit = { _, _ -> },
     onClose: () -> Unit,
     onReplaced: (Int) -> Unit,
 ) {
@@ -1121,6 +1130,21 @@ private fun FindReplaceBar(
     val selection = vm.selection.value
     val currentIndex = matches.indexOfFirst {
         it.first == selection.min && it.last + 1 == selection.max
+    }
+
+    // Report matches for highlighting and jump to the first match as
+    // soon as the query settles, instead of sitting at 0/N.
+    LaunchedEffect(matches) {
+        val current = matches.getOrNull(currentIndex)
+        onMatchesChanged(matches, current)
+        if (matches.isNotEmpty() && currentIndex < 0 && debouncedQuery.isNotEmpty()) {
+            val first = matches.firstOrNull { it.first >= selection.min }
+                ?: matches.first()
+            onJump(first.first, first.last + 1 - first.first)
+        }
+    }
+    LaunchedEffect(currentIndex, matches) {
+        onMatchesChanged(matches, matches.getOrNull(currentIndex))
     }
 
     fun jumpNext() {
@@ -1150,6 +1174,10 @@ private fun FindReplaceBar(
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 placeholder = { Text(stringResource(R.string.find_hint)) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                ),
+                keyboardActions = KeyboardActions(onSearch = { jumpNext() }),
             )
             Text(
                 text = when {

@@ -58,6 +58,7 @@ internal fun NoteListView(
     selectedPaths: Set<String>,
     pinnedPaths: Set<String>,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
 ) {
 
     LazyColumn(
@@ -110,6 +111,7 @@ internal fun NoteListView(
                 selected = gridNote.note.relativePath in selectedPaths,
                 pinned = gridNote.note.relativePath in pinnedPaths,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
             )
         }
 
@@ -134,6 +136,7 @@ private fun NoteListRow(
     selected: Boolean,
     pinned: Boolean,
     onTogglePin: (Note) -> Unit,
+    onMoveNote: (Note) -> Unit,
 ) {
     val dropDownExpanded = remember { mutableStateOf(false) }
     val clickPosition = remember { mutableStateOf(Offset.Zero) }
@@ -168,6 +171,7 @@ private fun NoteListRow(
                 onOpenHistory = onOpenHistory,
                 pinned = pinned,
                 onTogglePin = onTogglePin,
+                onMoveNote = onMoveNote,
                 dropDownExpanded = dropDownExpanded,
                 clickPosition = clickPosition
             )

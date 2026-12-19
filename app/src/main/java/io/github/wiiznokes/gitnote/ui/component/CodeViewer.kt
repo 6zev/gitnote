@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +57,10 @@ class CodeViewerState {
     internal var cachedText: String? = null
     internal var cachedDark: Boolean? = null
     internal var cachedColoured: List<AnnotatedString>? = null
+
+    // Find-in-file highlight, set by the find bar.
+    var findMatches: List<IntRange> = emptyList()
+    var currentMatch: IntRange? = null
     internal var scope: CoroutineScope? = null
     private var jumpJob: Job? = null
 
@@ -193,7 +198,50 @@ fun CodeViewer(
         state.cachedDark = dark
         state.cachedColoured = colouredLines
     }
-    val displayLines = colouredLines ?: plainLines
+    val baseLines = colouredLines ?: plainLines
+    val findMatches = state.findMatches
+    val currentMatch = state.currentMatch
+    val displayLines = remember(baseLines, findMatches, currentMatch) {
+        if (findMatches.isEmpty()) {
+            baseLines
+        } else {
+            val perLine = Array(lines.size) {
+                mutableListOf<AnnotatedString.Range<SpanStyle>>()
+            }
+            for (match in findMatches) {
+                var line = lineOffsets.binarySearch(match.first)
+                if (line < 0) line = -line - 2
+                line = line.coerceIn(0, lines.lastIndex)
+                val lineStart = lineOffsets[line]
+                val start = (match.first - lineStart).coerceIn(0, lines[line].length)
+                val end = (match.last + 1 - lineStart).coerceIn(start, lines[line].length)
+                if (end > start) {
+                    perLine[line].add(
+                        AnnotatedString.Range(
+                            SpanStyle(
+                                background = if (match == currentMatch) {
+                                    androidx.compose.ui.graphics.Color(0xFFFF9800)
+                                } else {
+                                    androidx.compose.ui.graphics.Color(0x66FFEB3B)
+                                },
+                                color = if (match == currentMatch) {
+                                    androidx.compose.ui.graphics.Color.Black
+                                } else {
+                                    androidx.compose.ui.graphics.Color.Unspecified
+                                },
+                            ),
+                            start,
+                            end,
+                        )
+                    )
+                }
+            }
+            baseLines.mapIndexed { index, line ->
+                if (perLine[index].isEmpty()) line
+                else AnnotatedString(line.text, line.spanStyles + perLine[index])
+            }
+        }
+    }
 
     LaunchedEffect(lines.size) {
         val pending = state.pendingFraction
@@ -206,8 +254,6 @@ fun CodeViewer(
         }
     }
 
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     val lineStyle = androidx.compose.runtime.remember(colorScheme) {
         TextStyle(
             color = colorScheme.onBackground,
@@ -216,34 +262,28 @@ fun CodeViewer(
             lineHeight = 23.sp,
         )
     }
-    LazyColumn(
-        state = state.listState,
-        modifier = modifier.background(colorScheme.background),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-    ) {
-        itemsIndexed(
-            displayLines,
-            key = { index, _ -> index },
-            contentType = { _, _ -> "line" },
-        ) { _, line ->
-            BasicText(
-                text = line,
-                style = lineStyle,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            clipboard.setText(line)
-                            android.widget.Toast.makeText(
-                                context,
-                                "Copied line",
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                    )
-                    .padding(start = 16.dp, end = 32.dp),
-            )
+    // SelectionContainer gives the native long-press selection handles
+    // and copy/select-all popup, like edit mode, instead of silently
+    // copying the whole line.
+    SelectionContainer {
+        LazyColumn(
+            state = state.listState,
+            modifier = modifier.background(colorScheme.background),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+        ) {
+            itemsIndexed(
+                displayLines,
+                key = { index, _ -> index },
+                contentType = { _, _ -> "line" },
+            ) { _, line ->
+                BasicText(
+                    text = line,
+                    style = lineStyle,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 32.dp),
+                )
+            }
         }
     }
 }

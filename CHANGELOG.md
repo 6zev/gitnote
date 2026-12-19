@@ -5,6 +5,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- move a note to another folder from its long-press menu (Move to folder), with a folder picker, name-collision check and pin following the note
+
+### Fixed
+
+- the notes list no longer jumps while dragging its fast-scroll thumb: the fraction-to-index mapping is frozen for the drag, so paging loading more notes mid-drag cannot remap the same finger position further
+- find in file highlights every match (current match in orange), jumps to the first match as the query settles instead of sitting at 0/N, Enter/Search goes to the next match, and the save button no longer covers the find bar's close button
+- long-pressing code in read mode now shows the native selection handles and copy/select-all popup like edit mode, instead of silently copying the whole line
+
 ## [26.12.19]
 
 ### Fixed

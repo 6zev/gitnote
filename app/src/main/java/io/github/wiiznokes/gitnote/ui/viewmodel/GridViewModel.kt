@@ -259,6 +259,37 @@ class GridViewModel : ViewModel() {
         }
     }
 
+    /** Move a note to [folder] ("" = root), keeping name and content. */
+    fun moveNote(note: Note, folder: String) {
+        viewModelScope.launch {
+            val full = withContext(Dispatchers.IO) { dao.getNote(note.relativePath) }
+                ?: return@launch
+            val fileName = note.relativePath.substringAfterLast("/")
+            val cleanFolder = folder.trim('/')
+            val newPath = if (cleanFolder.isEmpty()) fileName
+                else "$cleanFolder/$fileName"
+            if (newPath == note.relativePath) return@launch
+            val exists = withContext(Dispatchers.IO) { dao.getNote(newPath) }
+            if (exists != null) {
+                uiHelper.makeToast("A note with that name already exists there")
+                return@launch
+            }
+            storageManager.updateNote(
+                new = Note.new(
+                    relativePath = newPath,
+                    content = full.content,
+                    lastModifiedTimeMillis = full.lastModifiedTimeMillis,
+                    id = full.id,
+                ),
+                previous = full,
+            )
+            val pins = prefs.pinnedPaths.get()
+            if (note.relativePath in pins) {
+                prefs.pinnedPaths.update(pins - note.relativePath + newPath)
+            }
+        }
+    }
+
     fun deleteNote(note: Note) {
         CoroutineScope(Dispatchers.IO).launch {
             storageManager.deleteNote(note)
