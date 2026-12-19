@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.20]
+
 ### Added
 
 - move a note to another folder from its long-press menu (Move to folder), with a folder picker, name-collision check and pin following the note
