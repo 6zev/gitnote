@@ -7,36 +7,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.wiiznokes.gitnote.manager.CodeTokenType
-import io.github.wiiznokes.gitnote.manager.highlightCode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Scroll state for the locked code viewer: a virtualized line list.
@@ -50,13 +38,6 @@ class CodeViewerState {
     var pendingFraction: Float? = null
 
     internal var lineOffsets: IntArray = intArrayOf(0)
-
-    // Coloured lines cache: switching edit<->read recomputed the
-    // highlight off-main and flashed plain text first. Same text+theme
-    // reuses the baked lines instantly.
-    internal var cachedText: String? = null
-    internal var cachedDark: Boolean? = null
-    internal var cachedColoured: List<AnnotatedString>? = null
 
     // Find-in-file highlight, set by the find bar.
     var findMatches: List<IntRange> = emptyList()
@@ -99,21 +80,18 @@ class CodeViewerState {
  * drag landed erratically, because every frame paid for a layout with
  * thousands of lines/spans. Here each line is a lazy item: only visible
  * lines compose and draw, scrolling is the lazy list's own, and the thumb
- * jumps by line index. Highlight spans are computed off the main thread
- * and baked into per-line [AnnotatedString]s there too. Long-pressing a
- * line copies it (a SelectionContainer over the lazy list cost scroll
- * frames), and nothing here can raise the keyboard while locked.
+ * jumps by line index. Text is plain (syntax highlighting was removed
+ * entirely); the only spans are find-in-file match backgrounds.
+ * Long-pressing shows the native selection handles and copy/select-all
+ * popup, and nothing here can raise the keyboard while locked.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CodeViewer(
     text: String,
-    extension: String,
     state: CodeViewerState,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val dark = colorScheme.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     state.scope = scope
 
@@ -129,76 +107,7 @@ fun CodeViewer(
     }
     state.lineOffsets = lineOffsets
 
-    // Plain lines first (instant), coloured lines replace them when the
-    // off-main highlight pass finishes.
-    val plainLines = remember(lines) { lines.map { AnnotatedString(it) } }
-    val colouredLines by produceState<List<AnnotatedString>?>(
-        initialValue = if (state.cachedText == text && state.cachedDark == dark) {
-            state.cachedColoured
-        } else {
-            null
-        },
-        text,
-        extension,
-        dark,
-    ) {
-        value = withContext(Dispatchers.Default) {
-            val spans = highlightCode(text, extension)
-            if (spans.isEmpty()) {
-                null
-            } else {
-                val perLine = Array(lines.size) {
-                    mutableListOf<AnnotatedString.Range<SpanStyle>>()
-                }
-                for (span in spans) {
-                    // A span may cross lines (block comment / triple-quoted
-                    // string): clip it into each line it touches.
-                    var line = lineOffsets.binarySearch(span.start)
-                    if (line < 0) line = -line - 2
-                    line = line.coerceIn(0, lines.lastIndex)
-                    while (line <= lines.lastIndex) {
-                        val lineStart = lineOffsets[line]
-                        val lineEnd = lineStart + lines[line].length
-                        if (lineStart >= span.end) break
-                        val start = maxOf(span.start, lineStart) - lineStart
-                        val end = minOf(span.end, lineEnd) - lineStart
-                        if (end > start) {
-                            perLine[line].add(
-                                AnnotatedString.Range(
-                                    SpanStyle(
-                                        color = codeTokenColor(span.type, dark),
-                                        fontStyle = if (
-                                            span.type == CodeTokenType.COMMENT
-                                        ) {
-                                            FontStyle.Italic
-                                        } else {
-                                            null
-                                        },
-                                    ),
-                                    start,
-                                    end,
-                                )
-                            )
-                        }
-                        line++
-                    }
-                }
-                lines.mapIndexed { index, line ->
-                    if (perLine[index].isEmpty()) {
-                        AnnotatedString(line)
-                    } else {
-                        AnnotatedString(line, perLine[index])
-                    }
-                }
-            }
-        }
-    }
-    if (colouredLines != null) {
-        state.cachedText = text
-        state.cachedDark = dark
-        state.cachedColoured = colouredLines
-    }
-    val baseLines = colouredLines ?: plainLines
+    val baseLines = remember(lines) { lines.map { AnnotatedString(it) } }
     val findMatches = state.findMatches
     val currentMatch = state.currentMatch
     val displayLines = remember(baseLines, findMatches, currentMatch) {

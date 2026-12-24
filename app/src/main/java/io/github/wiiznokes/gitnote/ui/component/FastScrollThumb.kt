@@ -90,9 +90,9 @@ fun FastScrollThumb(
     // items, so the content fraction jumps around mid-drag and the thumb
     // fought the finger (bubble % not matching where the thumb sat).
     var dragFraction by remember { mutableStateOf(0f) }
-    // Drag events arrive faster than the content can follow (each one used
-    // to move the caret and relayout a highlighted file): coalesce them to
-    // meaningful fraction steps, always delivering the final position.
+    // Drag events arrive faster than the content can follow: coalesce
+    // them to meaningful fraction steps, always delivering the final
+    // position.
     val dragGate = remember { DragGate() }
     fun sendDragFraction(f: Float, force: Boolean = false) {
         dragFraction = f

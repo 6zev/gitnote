@@ -1,7 +1,5 @@
 package io.github.wiiznokes.gitnote.ui.component
 
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,18 +40,6 @@ class EditorScrollTracker {
     var maxOffsetPx by mutableFloatStateOf(0f)
         private set
 
-    /**
-     * True while the user is actively scrolling/flinging, cleared ~250ms
-     * after the last delta. The editor drops syntax colours while this is
-     * true: thousands of spans in one paragraph are what made scrolling a
-     * long highlighted file ghost on device.
-     */
-    var isScrolling by mutableStateOf(false)
-        private set
-
-    private val idleHandler = Handler(Looper.getMainLooper())
-    private val scrollIdle = Runnable { isScrolling = false }
-
     private var viewportHeightPx by mutableFloatStateOf(0f)
     private var contentHeightPx by mutableFloatStateOf(0f)
     private var topPaddingPx = 0f
@@ -84,9 +70,6 @@ class EditorScrollTracker {
         ): Offset {
             if (consumed.y != 0f) {
                 offsetPx = editorOffsetAfterConsumed(offsetPx, consumed.y, maxOffsetPx)
-                if (!isScrolling) isScrolling = true
-                idleHandler.removeCallbacks(scrollIdle)
-                idleHandler.postDelayed(scrollIdle, 250)
             }
             return Offset.Zero
         }
