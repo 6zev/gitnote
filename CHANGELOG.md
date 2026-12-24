@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Removed
+
+- syntax highlighting entirely: code files are plain text in read mode, edit mode and list/grid previews (find-in-file match highlighting stays)
+
 ## [26.12.20]
 
 ### Added

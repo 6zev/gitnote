@@ -107,7 +107,6 @@ import io.github.wiiznokes.gitnote.ui.component.CodeViewerState
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
-import io.github.wiiznokes.gitnote.ui.component.rememberCodeHighlightTransformation
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
 import io.github.wiiznokes.gitnote.ui.model.EditType
@@ -212,8 +211,8 @@ fun EditScreen(
         EditorScrollTracker()
     }
 
-    // locked code files render in a virtualized line viewer (see CodeViewer): the
-    // Compose field with thousands of highlight spans ghosted on scroll
+    // locked code files render in a virtualized line viewer (see CodeViewer):
+    // only visible lines compose, so long files scroll cleanly
     val codeViewerState = remember(vm.previousNote.relativePath) {
         CodeViewerState()
     }
@@ -793,28 +792,6 @@ fun GenericTextField(
     val isCode = remember(vm.previousNote.relativePath) {
         vm.previousNote.fileExtension().isCode()
     }
-    // MT Manager-style syntax colours for code files, editing or locked.
-    // The transformation only adds span styles (identity offset mapping),
-    // so caret and selection behaviour are unchanged.
-    val highlightTransformation = rememberCodeHighlightTransformation(
-        vm.previousNote.fileExtension().text
-    )
-    // Rescanning + rebuilding thousands of spans on every keystroke lags
-    // typing in a long file, and drawing them lags scrolling. Colours
-    // therefore settle 250ms after typing stops and drop out while the
-    // field is scrolling; the locked viewer keeps them always (native).
-    var highlightSettled by remember { mutableStateOf(true) }
-    var lastHighlightText by remember { mutableStateOf(textContent.value.text) }
-    LaunchedEffect(textContent.value.text) {
-        val current = textContent.value.text
-        if (current != lastHighlightText) {
-            highlightSettled = false
-            delay(250)
-            lastHighlightText = current
-            highlightSettled = true
-        }
-    }
-    val showHighlight = highlightSettled && !scrollTracker.isScrolling
     // a monospace font makes source code and config files readable
     val codeTextStyle = remember(typography, isCode) {
         if (isCode) {
@@ -880,11 +857,7 @@ fun GenericTextField(
             textStyle = textStyle,
             keyboardActions = keyboardActions,
             readOnly = isReadOnlyModeActive,
-            visualTransformation = if (showHighlight) {
-                highlightTransformation ?: VisualTransformation.None
-            } else {
-                VisualTransformation.None
-            },
+            visualTransformation = VisualTransformation.None,
             cursorBrush = SolidColor(colorScheme.primary),
             onTextLayout = { result ->
                 scrollTracker.onTextLayout(result, textContent.value.selection)
@@ -1004,7 +977,6 @@ private fun CodeEditorContent(
     }
     CodeEditor(
         value = vm.content.value,
-        extension = vm.previousNote.fileExtension().text,
         state = state,
         onValueChange = { vm.onValueChange(it) },
         onSelectionChange = { vm.setSelection(it) },
@@ -1029,7 +1001,6 @@ private fun LockedCodeContent(
     }
     CodeViewer(
         text = vm.content.value.text,
-        extension = vm.previousNote.fileExtension().text,
         state = state,
         modifier = Modifier.fillMaxSize(),
     )

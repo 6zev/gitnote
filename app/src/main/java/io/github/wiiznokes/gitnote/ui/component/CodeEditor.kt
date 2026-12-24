@@ -4,10 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.InputType
-import android.text.Spanned
 import android.text.TextWatcher
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -17,25 +14,16 @@ import android.view.ViewGroup
 import android.widget.EditText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.viewinterop.AndroidView
-import io.github.wiiznokes.gitnote.manager.CodeSpan
-import io.github.wiiznokes.gitnote.manager.CodeTokenType
-import io.github.wiiznokes.gitnote.manager.highlightCode
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 /**
  * Scroll state for the native code editor, driven by the [EditText]'s own
@@ -50,11 +38,6 @@ class CodeEditorState {
         private set
 
     private var editText: EditText? = null
-
-    // Highlight cache: remounting the editor on unlock started from
-    // empty spans and colours flashed off until the off-main pass ran.
-    internal var cachedSpanText: String? = null
-    internal var cachedSpans: List<CodeSpan> = emptyList()
 
     /** Fraction to restore once the editor first lays out (unlocking). */
     var pendingFraction: Float? = null
@@ -168,128 +151,13 @@ private class CodeEditText(context: Context) : EditText(context) {
     /** True while Compose pushes a change in; suppresses echo callbacks. */
     var applyingExternal = false
 
-    /** Identity of the span list currently applied, to skip rescans. */
-    var appliedSpans: List<CodeSpan>? = null
-
-    /** Offset window the applied spans cover (visible region ± margin). */
-    var windowStart: Int = 0
-    var windowEnd: Int = 0
-
-    /** Full span list + palette, handed over by Compose. */
-    var highlightSpans: List<CodeSpan> = emptyList()
-    var highlightDark: Boolean = true
-
-    /**
-     * Shift the coloured window to the current viewport when needed.
-     * Runs straight from the scroll callback: during a fling no Compose
-     * recomposition happens, so waiting for one left newly revealed
-     * lines uncoloured until the user tapped to place the caret.
-     */
-    private var lastWindowShiftAt: Long = 0L
-    private val trailingWindowShift = Runnable {
-        applyColourWindowIfNeeded(force = true)
-    }
-
-    fun applyColourWindowIfNeeded(force: Boolean = false) {
-        val editable = text ?: return
-        if (appliedSpans === highlightSpans && !windowNeedsShift()) return
-        // Thumb drags and flings fire scroll events per frame; removing
-        // and re-adding hundreds of spans on each one made dragging the
-        // thumb ghost and stutter. Shift at most every 120ms and always
-        // schedule a trailing shift so the resting position is coloured.
-        val now = System.currentTimeMillis()
-        if (!force && now - lastWindowShiftAt < 120) {
-            removeCallbacks(trailingWindowShift)
-            postDelayed(trailingWindowShift, 130)
-            return
-        }
-        lastWindowShiftAt = now
-        val layout = layout
-        val visible = visibleOffsets()
-        val desiredStart: Int
-        val desiredEnd: Int
-        if (layout != null && visible != null) {
-            val firstLine = layout.getLineForVertical(scrollY)
-            val lastLine = layout.getLineForVertical(scrollY + height)
-            val fromLine = (firstLine - WINDOW_MARGIN_LINES)
-                .coerceAtLeast(0)
-            val toLine = (lastLine + WINDOW_MARGIN_LINES)
-                .coerceAtMost(layout.lineCount - 1)
-            desiredStart = layout.getLineStart(fromLine)
-            desiredEnd = layout.getLineEnd(toLine)
-        } else {
-            desiredStart = 0
-            desiredEnd = editable.length
-        }
-        applyingExternal = true
-        for (span in editable.getSpans(
-            windowStart,
-            windowEnd,
-            ForegroundColorSpan::class.java,
-        )) {
-            editable.removeSpan(span)
-        }
-        for (span in editable.getSpans(
-            windowStart,
-            windowEnd,
-            StyleSpan::class.java,
-        )) {
-            editable.removeSpan(span)
-        }
-        for (span in highlightSpans) {
-            if (span.end <= desiredStart) continue
-            if (span.start >= desiredEnd) break
-            val start = span.start.coerceIn(desiredStart, desiredEnd)
-            val end = span.end.coerceIn(start, desiredEnd)
-            if (end <= start) continue
-            editable.setSpan(
-                ForegroundColorSpan(
-                    codeTokenColor(span.type, highlightDark).toArgb()
-                ),
-                start,
-                end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-            if (span.type == CodeTokenType.COMMENT) {
-                editable.setSpan(
-                    StyleSpan(Typeface.ITALIC),
-                    start,
-                    end,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-        }
-        appliedSpans = highlightSpans
-        windowStart = desiredStart
-        windowEnd = desiredEnd
-        applyingExternal = false
-        invalidate()
-    }
-
-    /** Visible offset range, or null before first layout. */
-    fun visibleOffsets(): Pair<Int, Int>? {
-        val layout = layout ?: return null
-        if (height == 0) return null
-        val firstLine = layout.getLineForVertical(scrollY)
-        val lastLine = layout.getLineForVertical(scrollY + height)
-        return layout.getLineStart(firstLine) to layout.getLineEnd(lastLine)
-    }
-
-    /** True when the visible region is leaving the coloured window. */
-    fun windowNeedsShift(): Boolean {
-        val (visibleStart, visibleEnd) = visibleOffsets() ?: return false
-        val margin = (windowEnd - windowStart) / 4
-        return visibleStart < windowStart + margin ||
-            visibleEnd > windowEnd - margin
-    }
-
     /** Last text object seen from Compose, to skip whole-file compares. */
     var lastKnownText: String? = null
 
     /** Last theme colours pushed in, to skip redundant setters. */
     var lastBackgroundArgb: Int = 0
     var lastTextArgb: Int = 0
-    var lastHighlightArgb: Int = 0
+    var lastSelectionArgb: Int = 0
 
     // Touch scrolling like MT Manager/QuickEdit: a vertical drag scrolls
     // the content with fling. Plain EditText eats the drag to move the
@@ -429,58 +297,23 @@ private class CodeEditText(context: Context) : EditText(context) {
  *
  * The Compose field holds the whole file in one paragraph: every keystroke
  * and scroll frame relayouts/redraws that paragraph, which stayed very
- * laggy on a long `.py` file even with highlight colours dropped while
- * scrolling. EditText's DynamicLayout relayouts only the edited lines and
+ * laggy on a long `.py` file. EditText's DynamicLayout relayouts only
+ * the edited lines and
  * draws only the visible region — the MT Manager behaviour. Text/selection
  * round-trip through the same callbacks the Compose field used, so undo
  * history, dirty tracking, find/replace and save are unchanged; external
- * changes (undo/redo, replace-all, insert) are pushed back in. Highlight
- * spans recompute off-main after typing settles and are swapped into the
- * Editable without touching the text.
+ * changes (undo/redo, replace-all, insert) are pushed back in. Text is
+ * plain: syntax highlighting was removed entirely.
  */
 @Composable
 fun CodeEditor(
     value: TextFieldValue,
-    extension: String,
     state: CodeEditorState,
     onValueChange: (TextFieldValue) -> Unit,
     onSelectionChange: (TextRange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val dark = colorScheme.background.luminance() < 0.5f
-
-    // Highlight only after typing settles; spans swap in place.
-    var settledText by androidx.compose.runtime.remember {
-        mutableStateOf(value.text)
-    }
-    LaunchedEffect(value.text) {
-        if (value.text != settledText) {
-            delay(400)
-            settledText = value.text
-        }
-    }
-    // Only the visible region (plus a margin) carries colour spans, the
-    // way MT Manager / QuickEdit render: thousands of spans over the
-    // whole file made edit-mode scrolling stutter while read mode
-    // (visible lines only) stayed smooth, and colours stay on screen
-    // while scrolling because the window slides with the viewport.
-
-    val spans by produceState<List<CodeSpan>>(
-        initialValue = if (state.cachedSpanText == settledText) {
-            state.cachedSpans
-        } else {
-            emptyList()
-        },
-        settledText,
-        extension,
-    ) {
-        this.value = withContext(Dispatchers.Default) {
-            highlightCode(settledText, extension)
-        }
-        state.cachedSpanText = settledText
-        state.cachedSpans = this.value
-    }
 
     AndroidView(
         modifier = modifier,
@@ -540,10 +373,7 @@ fun CodeEditor(
                         onSelectionChange(TextRange(start, end))
                     }
                 }
-                onScrollChangedCallback = {
-                    state.update()
-                    applyColourWindowIfNeeded()
-                }
+                onScrollChangedCallback = { state.update() }
                 addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                     state.update()
                 }
@@ -564,11 +394,11 @@ fun CodeEditor(
                 editText.lastTextArgb = textArgb
                 editText.setTextColor(textArgb)
             }
-            val highlightArgb =
+            val selectionArgb =
                 colorScheme.primary.copy(alpha = 0.3f).toArgb()
-            if (editText.lastHighlightArgb != highlightArgb) {
-                editText.lastHighlightArgb = highlightArgb
-                editText.highlightColor = highlightArgb
+            if (editText.lastSelectionArgb != selectionArgb) {
+                editText.lastSelectionArgb = selectionArgb
+                editText.highlightColor = selectionArgb
             }
             val editableNow = editText.text
             // Identity first: the string the watcher reported is the same
@@ -590,9 +420,6 @@ fun CodeEditor(
                 editText.setSelection(start, end)
                 setApplying(false)
                 editText.lastKnownText = value.text
-                editText.appliedSpans = null
-                editText.windowStart = 0
-                editText.windowEnd = 0
                 editText.post { state.update() }
             } else if (
                 editText.selectionStart != value.selection.start ||
@@ -605,13 +432,6 @@ fun CodeEditor(
                     .coerceIn(start, value.text.length)
                 editText.setSelection(start, end)
                 setApplying(false)
-            }
-            // Hand the span list to the view; it applies the visible
-            // window now and shifts it itself while scrolling.
-            if (settledText == value.text) {
-                editText.highlightSpans = spans
-                editText.highlightDark = dark
-                editText.applyColourWindowIfNeeded(force = true)
             }
         },
     )
@@ -635,5 +455,3 @@ fun CodeEditorFastScroll(
         onDragStart = onDragStart,
     )
 }
-
-private const val WINDOW_MARGIN_LINES = 250
