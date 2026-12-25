@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- select all in read mode now selects the whole file, not just the lines on screen, and copying after it copies the entire file
+
 ## [26.12.21]
 
 ### Removed
