@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.23]
+
 ### Fixed
 
 - select all in read mode is now Android's own selection over the whole file (native selectable text view), replacing the toolbar interception that still only highlighted the lines on screen; copying after select all copies the entire file
