@@ -47,7 +47,7 @@ class CodeViewerState {
     private var textView: TextView? = null
     private var pendingOffset: Int? = null
 
-    internal fun attach(scrollView: ViewerScrollView, textView: TextView) {
+    private fun attach(scrollView: ViewerScrollView, textView: TextView) {
         this.scrollView = scrollView
         this.textView = textView
         update()
