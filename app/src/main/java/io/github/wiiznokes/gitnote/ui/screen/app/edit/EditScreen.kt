@@ -211,8 +211,8 @@ fun EditScreen(
         EditorScrollTracker()
     }
 
-    // locked code files render in a virtualized line viewer (see CodeViewer):
-    // only visible lines compose, so long files scroll cleanly
+    // locked code files render in a native selectable TextView viewer
+    // (see CodeViewer) so select-all covers the whole file
     val codeViewerState = remember(vm.previousNote.relativePath) {
         CodeViewerState()
     }
@@ -962,15 +962,7 @@ private fun CodeEditorContent(
     viewerState: CodeViewerState,
 ) {
     LaunchedEffect(Unit) {
-        val viewerFraction = viewerState.listState.let { list ->
-            val total = list.layoutInfo.totalItemsCount
-            val visible = list.layoutInfo.visibleItemsInfo.size
-            if (total > visible && visible > 0) {
-                list.firstVisibleItemIndex.toFloat() / (total - visible)
-            } else {
-                0f
-            }
-        }
+        val viewerFraction = viewerState.fraction
         if (state.pendingFraction == null && viewerFraction > 0f) {
             state.pendingFraction = viewerFraction
         }
@@ -985,7 +977,7 @@ private fun CodeEditorContent(
 }
 
 /**
- * Locked code file body: virtualized viewer leaf, reads the content state here
+ * Locked code file body: native viewer leaf, reads the content state here
  * so the rest of the screen does not recompose on text changes.
  */
 @Composable
