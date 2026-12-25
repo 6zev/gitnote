@@ -1,109 +1,181 @@
 package io.github.wiiznokes.gitnote.ui.component
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
-import android.content.ClipData
-import android.content.ClipDescription
-import android.widget.Toast
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.selection.SelectionContainer
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.platform.TextToolbar
-import androidx.compose.ui.platform.TextToolbarStatus
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import io.github.wiiznokes.gitnote.R
 
 /**
- * Scroll state for the locked code viewer: a virtualized line list.
- * The thumb reads [listState] directly; find/outline jumps go through
- * [scrollToOffset].
+ * Scroll state for the read-only code viewer, driven by the [ScrollView]'s
+ * own scroll offset and read by the fast-scroll thumb. Find/outline jumps
+ * go through [scrollToOffset]; the fraction carries across edit<->read.
  */
 class CodeViewerState {
-    val listState = LazyListState()
+    var fraction by mutableFloatStateOf(0f)
+        private set
+    var thumbFraction by mutableFloatStateOf(0.12f)
+        private set
+    var isScrollable by mutableStateOf(false)
+        private set
 
-    /** Fraction to restore once the viewer first composes (locking). */
+    /** Fraction to restore once the viewer first lays out (locking). */
     var pendingFraction: Float? = null
 
-    internal var lineOffsets: IntArray = intArrayOf(0)
+    // Find-in-file highlight, set by the find bar. Observable so the
+    // viewer reapplies match spans when the query/current match changes.
+    var findMatches: List<IntRange> by mutableStateOf(emptyList())
+    var currentMatch: IntRange? by mutableStateOf(null)
 
-    // Find-in-file highlight, set by the find bar.
-    var findMatches: List<IntRange> = emptyList()
-    var currentMatch: IntRange? = null
-    internal var scope: CoroutineScope? = null
-    private var jumpJob: Job? = null
+    private var scrollView: ViewerScrollView? = null
+    private var textView: TextView? = null
+    private var pendingOffset: Int? = null
 
-    private fun jumpToItem(index: Int) {
-        val scope = scope ?: return
-        jumpJob?.cancel()
-        jumpJob = scope.launch {
-            listState.scrollToItem(index.coerceAtLeast(0))
+    internal fun attach(scrollView: ViewerScrollView, textView: TextView) {
+        this.scrollView = scrollView
+        this.textView = textView
+        update()
+    }
+
+    private fun maxScroll(): Int {
+        val sv = scrollView ?: return 0
+        val tv = textView ?: return 0
+        return (tv.height - sv.height).coerceAtLeast(0)
+    }
+
+    internal fun update() {
+        val sv = scrollView ?: return
+        val tv = textView ?: return
+        if (sv.height == 0 || tv.height == 0) return
+        val max = maxScroll()
+        // Scroll events fire per frame: only write state when the value
+        // actually moved enough to see, otherwise every frame recomposes
+        // the thumb for nothing.
+        val newScrollable = max > 0
+        if (isScrollable != newScrollable) isScrollable = newScrollable
+        val newFraction = if (max > 0) {
+            (sv.scrollY.toFloat() / max).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        if (kotlin.math.abs(newFraction - fraction) > 0.001f ||
+            newFraction == 0f || newFraction == 1f
+        ) {
+            fraction = newFraction
+        }
+        val newThumbFraction = if (tv.height > 0) {
+            (sv.height.toFloat() / tv.height).coerceIn(0.02f, 1f)
+        } else {
+            0.12f
+        }
+        if (kotlin.math.abs(newThumbFraction - thumbFraction) > 0.001f) {
+            thumbFraction = newThumbFraction
+        }
+        val pending = pendingFraction
+        if (pending != null && max > 0) {
+            pendingFraction = null
+            sv.scrollTo(0, (max * pending).roundToInt())
+        }
+        val offset = pendingOffset
+        if (offset != null && tv.layout != null) {
+            pendingOffset = null
+            scrollToOffset(offset)
         }
     }
 
     fun scrollToFraction(fraction: Float) {
-        val total = listState.layoutInfo.totalItemsCount
-        val visible = listState.layoutInfo.visibleItemsInfo.size
-        if (total == 0) return
-        val maxFirst = (total - visible).coerceAtLeast(0)
-        jumpToItem((fraction.coerceIn(0f, 1f) * maxFirst).roundToInt())
+        val sv = scrollView ?: return
+        val max = maxScroll()
+        if (max <= 0) return
+        // A thumb jump must win over a running fling: starting a
+        // zero-velocity fling replaces the fling animation, so its
+        // momentum cannot override the jump on the next frame.
+        sv.fling(0)
+        sv.scrollTo(0, (max * fraction.coerceIn(0f, 1f)).roundToInt())
     }
 
     /** Scroll so the line containing [offset] is at the top (find/outline). */
     fun scrollToOffset(offset: Int) {
-        val offsets = lineOffsets
-        if (offsets.isEmpty()) return
-        var line = offsets.binarySearch(offset)
-        if (line < 0) line = -line - 2
-        jumpToItem(line.coerceIn(0, offsets.lastIndex))
+        val sv = scrollView ?: run {
+            pendingOffset = offset
+            return
+        }
+        val tv = textView ?: run {
+            pendingOffset = offset
+            return
+        }
+        val layout = tv.layout ?: run {
+            pendingOffset = offset
+            return
+        }
+        val clamped = offset.coerceIn(0, tv.text?.length ?: 0)
+        val line = layout.getLineForOffset(clamped)
+        sv.fling(0)
+        sv.scrollTo(0, layout.getLineTop(line).coerceIn(0, maxScroll()))
     }
 }
 
+/** ScrollView that reports scroll changes to the viewer state. */
+private class ViewerScrollView(context: Context) : ScrollView(context) {
+    var onScrollChangedCallback: (() -> Unit)? = null
+
+    override fun onScrollChanged(
+        horiz: Int,
+        vert: Int,
+        oldHoriz: Int,
+        oldVert: Int,
+    ) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        onScrollChangedCallback?.invoke()
+    }
+}
+
+/** Bookkeeping kept on the TextView so updates stay cheap. */
+private class ViewerHolder {
+    var lastText: String? = null
+    var lastBackgroundArgb: Int = 0
+    var lastTextArgb: Int = 0
+    var lastSelectionArgb: Int = 0
+    var appliedMatches: List<IntRange>? = null
+    var appliedCurrent: IntRange? = null
+    var appliedForText: String? = null
+    val findSpans = mutableListOf<Any>()
+}
+
 /**
- * Locked (read-only) viewer for code files, virtualized by line.
+ * Read-only viewer for code files: a native selectable [TextView] holding
+ * the whole plain text inside a [ScrollView].
  *
- * Both earlier surfaces held the whole file in one text layout — first a
- * Compose paragraph, then a native selectable TextView — and on device a
- * long `.py` file still ghosted/stuttered while scrolling and the thumb
- * drag landed erratically, because every frame paid for a layout with
- * thousands of lines/spans. Here each line is a lazy item: only visible
- * lines compose and draw, scrolling is the lazy list's own, and the thumb
- * jumps by line index. Text is plain (syntax highlighting was removed
- * entirely); the only spans are find-in-file match backgrounds.
- * Long-pressing shows the native selection handles and copy/select-all
- * popup, and nothing here can raise the keyboard while locked.
+ * Selection is Android's own over the full text, so long-press handles,
+ * the Copy/Select-all popup and select-all itself cover the entire file
+ * and copy copies all of it. The previous virtualized line list could
+ * only select composed (visible) lines, and intercepting the Compose
+ * text toolbar to fake whole-file selection did not take effect on
+ * device. Text is plain (syntax highlighting was removed entirely);
+ * the only spans are find-in-file match backgrounds, few by nature.
+ * The view is not editable and has no input type, so tapping or
+ * long-pressing cannot raise the keyboard.
+ *
+ * A whole-file TextView once scrolled poorly here, but that was with
+ * thousands of syntax-colour spans; plain text plus find spans is the
+ * trade this makes for real whole-file selection, and scroll smoothness
+ * on a long file is a device check, not a CI claim.
  */
 @Composable
 fun CodeViewer(
@@ -112,275 +184,146 @@ fun CodeViewer(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    state.scope = scope
-
-    val lines = remember(text) { text.split('\n') }
-    val lineOffsets = remember(lines) {
-        IntArray(lines.size).also { offsets ->
-            var acc = 0
-            for (i in lines.indices) {
-                offsets[i] = acc
-                acc += lines[i].length + 1
-            }
-        }
-    }
-    state.lineOffsets = lineOffsets
-
-    // Select-all in the popup must cover the whole file, but the lazy
-    // list only composes visible lines, so Compose's own select-all
-    // stops at the viewport. The custom text toolbar below intercepts
-    // select-all/copy: this flag paints every line as selected (also
-    // while scrolling) and copy puts the full text on the clipboard.
-    var allSelected by remember(text) { mutableStateOf(false) }
-
-    val baseLines = remember(lines) { lines.map { AnnotatedString(it) } }
+    // Read here so find changes recompose and reapply spans in update.
     val findMatches = state.findMatches
     val currentMatch = state.currentMatch
-    val selectionBackground = colorScheme.primary.copy(alpha = 0.35f)
-    val displayLines = remember(
-        baseLines, findMatches, currentMatch, allSelected, selectionBackground
-    ) {
-        if (findMatches.isEmpty() && !allSelected) {
-            baseLines
-        } else {
-            val perLine = Array(lines.size) {
-                mutableListOf<AnnotatedString.Range<SpanStyle>>()
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            val density = context.resources.displayMetrics.density
+            val textView = TextView(context).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 16f
+                includeFontPadding = false
+                setLineSpacing(0f, 23f / 16f)
+                gravity = Gravity.TOP or Gravity.START
+                setTextIsSelectable(true)
+                // Selectable but read-only: no input type, and never
+                // show the soft keyboard on focus.
+                showSoftInputOnFocus = false
+                isVerticalScrollBarEnabled = false
+                overScrollMode = TextView.OVER_SCROLL_NEVER
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+                setPadding(
+                    (16 * density).roundToInt(),
+                    (8 * density).roundToInt(),
+                    (32 * density).roundToInt(),
+                    (8 * density).roundToInt(),
+                )
+                tag = ViewerHolder()
             }
-            for (match in findMatches) {
-                var line = lineOffsets.binarySearch(match.first)
-                if (line < 0) line = -line - 2
-                line = line.coerceIn(0, lines.lastIndex)
-                val lineStart = lineOffsets[line]
-                val start = (match.first - lineStart).coerceIn(0, lines[line].length)
-                val end = (match.last + 1 - lineStart).coerceIn(start, lines[line].length)
-                if (end > start) {
-                    perLine[line].add(
-                        AnnotatedString.Range(
-                            SpanStyle(
-                                background = if (match == currentMatch) {
-                                    androidx.compose.ui.graphics.Color(0xFFFF9800)
-                                } else {
-                                    androidx.compose.ui.graphics.Color(0x66FFEB3B)
-                                },
-                                color = if (match == currentMatch) {
-                                    androidx.compose.ui.graphics.Color.Black
-                                } else {
-                                    androidx.compose.ui.graphics.Color.Unspecified
-                                },
-                            ),
+            ViewerScrollView(context).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = ScrollView.OVER_SCROLL_NEVER
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                addView(textView)
+                onScrollChangedCallback = { state.update() }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    state.update()
+                }
+                textView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    state.update()
+                }
+                state.attach(this, textView)
+            }
+        },
+        update = { scrollView ->
+            val textView = scrollView.getChildAt(0) as TextView
+            val holder = textView.tag as ViewerHolder
+            val backgroundArgb = colorScheme.background.toArgb()
+            if (holder.lastBackgroundArgb != backgroundArgb) {
+                holder.lastBackgroundArgb = backgroundArgb
+                scrollView.setBackgroundColor(backgroundArgb)
+                textView.setBackgroundColor(backgroundArgb)
+            }
+            val textArgb = colorScheme.onBackground.toArgb()
+            if (holder.lastTextArgb != textArgb) {
+                holder.lastTextArgb = textArgb
+                textView.setTextColor(textArgb)
+            }
+            val selectionArgb =
+                colorScheme.primary.copy(alpha = 0.35f).toArgb()
+            if (holder.lastSelectionArgb != selectionArgb) {
+                holder.lastSelectionArgb = selectionArgb
+                textView.highlightColor = selectionArgb
+            }
+            if (text !== holder.lastText && text != holder.lastText) {
+                holder.lastText = text
+                holder.appliedMatches = null
+                holder.appliedCurrent = null
+                holder.appliedForText = null
+                holder.findSpans.clear()
+                textView.setText(
+                    SpannableStringBuilder(text),
+                    TextView.BufferType.SPANNABLE,
+                )
+                textView.post { state.update() }
+            }
+            val matchesChanged = findMatches !== holder.appliedMatches ||
+                currentMatch != holder.appliedCurrent ||
+                text != holder.appliedForText
+            if (matchesChanged) {
+                holder.appliedMatches = findMatches
+                holder.appliedCurrent = currentMatch
+                holder.appliedForText = text
+                val spannable = textView.text as? Spannable
+                if (spannable != null) {
+                    for (span in holder.findSpans) {
+                        spannable.removeSpan(span)
+                    }
+                    holder.findSpans.clear()
+                    for (match in findMatches) {
+                        val start = match.first.coerceIn(0, text.length)
+                        val end = (match.last + 1).coerceIn(start, text.length)
+                        if (end <= start) continue
+                        val current = match == currentMatch
+                        val background = BackgroundColorSpan(
+                            if (current) 0xFFFF9800.toInt()
+                            else 0x66FFEB3B
+                        )
+                        spannable.setSpan(
+                            background,
                             start,
                             end,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
                         )
-                    )
-                }
-            }
-            baseLines.mapIndexed { index, line ->
-                val spans = if (allSelected && line.text.isNotEmpty()) {
-                    listOf(
-                        AnnotatedString.Range(
-                            SpanStyle(background = selectionBackground),
-                            0,
-                            line.text.length,
-                        )
-                    ) + perLine[index]
-                } else {
-                    perLine[index]
-                }
-                if (spans.isEmpty()) line
-                else AnnotatedString(line.text, line.spanStyles + spans)
-            }
-        }
-    }
-
-    LaunchedEffect(lines.size) {
-        val pending = state.pendingFraction
-        if (pending != null && pending > 0f && lines.size > 1) {
-            state.pendingFraction = null
-            state.listState.scrollToItem(
-                (pending * (lines.size - 1)).roundToInt()
-                    .coerceIn(0, lines.lastIndex)
-            )
-        }
-    }
-
-    val lineStyle = androidx.compose.runtime.remember(colorScheme) {
-        TextStyle(
-            color = colorScheme.onBackground,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 16.sp,
-            lineHeight = 23.sp,
-        )
-    }
-    val defaultToolbar = LocalTextToolbar.current
-    val clipboard = LocalClipboard.current
-    val context = LocalContext.current
-    val copiedAllMessage = stringResource(R.string.copied_whole_file)
-    val toolbar = remember(defaultToolbar, text) {
-        object : TextToolbar {
-            override val status: TextToolbarStatus
-                get() = defaultToolbar.status
-
-            override fun showMenu(
-                rect: Rect,
-                onCopyRequested: (() -> Unit)?,
-                onPasteRequested: (() -> Unit)?,
-                onCutRequested: (() -> Unit)?,
-                onSelectAllRequested: (() -> Unit)?,
-            ) {
-                defaultToolbar.showMenu(
-                    rect = rect,
-                    onCopyRequested = onCopyRequested?.let { copy ->
-                        {
-                            if (allSelected) {
-                                scope.launch {
-                                    clipboard.setClipEntry(
-                                        ClipEntry(
-                                            ClipData(
-                                                ClipDescription(
-                                                    "note",
-                                                    arrayOf(
-                                                        ClipDescription
-                                                            .MIMETYPE_TEXT_PLAIN
-                                                    ),
-                                                ),
-                                                ClipData.Item(text),
-                                            )
-                                        )
-                                    )
-                                }
-                                Toast.makeText(
-                                    context,
-                                    copiedAllMessage,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            } else {
-                                copy()
-                            }
+                        holder.findSpans.add(background)
+                        if (current) {
+                            val foreground =
+                                ForegroundColorSpan(Color.BLACK)
+                            spannable.setSpan(
+                                foreground,
+                                start,
+                                end,
+                                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
+                            )
+                            holder.findSpans.add(foreground)
                         }
-                    },
-                    onPasteRequested = onPasteRequested,
-                    onCutRequested = onCutRequested,
-                    onSelectAllRequested = onSelectAllRequested?.let { selectAll ->
-                        {
-                            allSelected = true
-                            // Keep the native visible selection/handles and
-                            // popup; the flag extends it to the whole file.
-                            selectAll()
-                        }
-                    },
-                )
-            }
-
-            override fun hide() = defaultToolbar.hide()
-        }
-    }
-    // Tapping the text or long-pressing to start a new selection clears
-    // the whole-file selection; scrolling does not. Observed in the
-    // Initial pass without consuming, so selection/scroll gestures are
-    // untouched.
-    val viewConfiguration = LocalViewConfiguration.current
-    val clearAllSelected = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) {
-                val down = awaitPointerEvent(PointerEventPass.Initial)
-                    .changes.firstOrNull { it.pressed } ?: continue
-                val downTime = down.uptimeMillis
-                val downPosition = down.position
-                var cleared = false
-                var lastUptime = downTime
-                while (true) {
-                    // A stationary long press produces no move events, so
-                    // time out at the long-press threshold to clear then.
-                    val remaining = if (cleared) {
-                        Long.MAX_VALUE
-                    } else {
-                        (downTime + viewConfiguration.longPressTimeoutMillis -
-                            lastUptime).coerceAtLeast(1)
                     }
-                    val event = withTimeoutOrNull(remaining) {
-                        awaitPointerEvent(PointerEventPass.Initial)
-                    }
-                    if (event == null) {
-                        allSelected = false
-                        cleared = true
-                        continue
-                    }
-                    val change = event.changes.firstOrNull {
-                        it.id == down.id
-                    } ?: break
-                    lastUptime = change.uptimeMillis
-                    if (!change.pressed) {
-                        // Quick tap clears; a long press already cleared.
-                        if (!cleared) allSelected = false
-                        break
-                    }
-                    val moved = (change.position - downPosition).getDistance() >
-                        viewConfiguration.touchSlop
-                    if (moved) break
                 }
             }
-        }
-    }
-    // SelectionContainer gives the native long-press selection handles
-    // and copy/select-all popup, like edit mode, instead of silently
-    // copying the whole line.
-    CompositionLocalProvider(LocalTextToolbar provides toolbar) {
-    SelectionContainer {
-        LazyColumn(
-            state = state.listState,
-            modifier = modifier
-                .background(colorScheme.background)
-                .then(clearAllSelected),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
-        ) {
-            itemsIndexed(
-                displayLines,
-                key = { index, _ -> index },
-                contentType = { _, _ -> "line" },
-            ) { _, line ->
-                BasicText(
-                    text = line,
-                    style = lineStyle,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 32.dp),
-                )
-            }
-        }
-    }
-    }
+        },
+    )
 }
 
-/** Fast-scroll thumb for the locked code viewer (lazy line list). */
+/** Fast-scroll thumb for the read-only code viewer (real scroll offset). */
 @Composable
 fun CodeViewerFastScroll(
     state: CodeViewerState,
     modifier: Modifier = Modifier,
 ) {
-    val listState = state.listState
-    val layoutInfo = listState.layoutInfo
-    val totalItems = layoutInfo.totalItemsCount
-    val visibleItems = layoutInfo.visibleItemsInfo.size
-    if (totalItems <= visibleItems || visibleItems == 0) return
-    val indicator = listState.scrollIndicatorState
-    val maxFirstIndex = (totalItems - visibleItems).coerceAtLeast(1)
-    val fraction = if (
-        indicator != null && indicator.contentSize > indicator.viewportSize
-    ) {
-        indicator.scrollOffset.toFloat() /
-            (indicator.contentSize - indicator.viewportSize)
-    } else {
-        listState.firstVisibleItemIndex.toFloat() / maxFirstIndex
-    }.coerceIn(0f, 1f)
-    val thumbFraction = if (indicator != null && indicator.contentSize > 0) {
-        indicator.viewportSize.toFloat() / indicator.contentSize
-    } else {
-        visibleItems.toFloat() / totalItems
-    }
+    if (!state.isScrollable) return
+    val fraction = state.fraction
     FastScrollThumb(
         fraction = fraction,
-        thumbFraction = thumbFraction,
+        thumbFraction = state.thumbFraction,
         label = "${(fraction * 100).roundToInt()}%",
         onDragFraction = { f -> state.scrollToFraction(f) },
         modifier = modifier,
