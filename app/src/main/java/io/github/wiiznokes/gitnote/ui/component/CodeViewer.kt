@@ -47,7 +47,7 @@ class CodeViewerState {
     private var textView: TextView? = null
     private var pendingOffset: Int? = null
 
-    private fun attach(scrollView: ViewerScrollView, textView: TextView) {
+    internal fun attach(scrollView: ViewerScrollView, textView: TextView) {
         this.scrollView = scrollView
         this.textView = textView
         update()
@@ -132,7 +132,7 @@ class CodeViewerState {
 }
 
 /** ScrollView that reports scroll changes to the viewer state. */
-private class ViewerScrollView(context: Context) : ScrollView(context) {
+internal class ViewerScrollView(context: Context) : ScrollView(context) {
     var onScrollChangedCallback: (() -> Unit)? = null
 
     override fun onScrollChanged(
