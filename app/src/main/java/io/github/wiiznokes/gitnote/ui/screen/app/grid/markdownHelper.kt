@@ -250,11 +250,19 @@ fun MarkdownPreview(
     // Find highlight: the annotator sees each rendered TEXT node, so
     // occurrences are found in the text the reader actually sees
     // (markdown syntax the renderer eats never shifts the highlight).
-    // The current match is the occurrence with the same ordinal the
-    // find bar reports for the source text; for plain text (the common
-    // case) the ordinals line up exactly.
-    val annotator = remember(findQuery, findCaseSensitive, findCurrentIndex, content) {
-        if (findQuery.isEmpty()) {
+    // The current match ordinal counts only painted occurrences (see
+    // markdownPreviewFindOrdinal): source matches in frontmatter,
+    // fences, code spans and link destinations never reach a TEXT
+    // node and must not shift the orange match.
+    // A query containing markdown syntax (`**git**`, `## head`) never
+    // appears verbatim in a rendered TEXT node; search the preview for
+    // the visible text inside the syntax so it still highlights.
+    val previewQuery = findQuery.trim()
+        .trim('*', '_', '~', '`', '#', '>', '[', ']')
+        .trim()
+        .ifEmpty { findQuery }
+    val annotator = remember(previewQuery, findCaseSensitive, findCurrentIndex, content) {
+        if (previewQuery.isEmpty()) {
             markdownAnnotator()
         } else {
             var occurrence = -1
@@ -267,7 +275,7 @@ fun MarkdownPreview(
                     var appended = 0
                     while (true) {
                         val at = nodeText.indexOf(
-                            findQuery, from, ignoreCase = !findCaseSensitive
+                            previewQuery, from, ignoreCase = !findCaseSensitive
                         )
                         if (at < 0) break
                         occurrence++
@@ -287,9 +295,9 @@ fun MarkdownPreview(
                                 },
                             )
                         )
-                        append(nodeText.substring(at, at + findQuery.length))
+                        append(nodeText.substring(at, at + previewQuery.length))
                         pop()
-                        appended = at + findQuery.length
+                        appended = at + previewQuery.length
                         from = appended
                     }
                     append(nodeText.substring(appended))

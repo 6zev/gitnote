@@ -1,6 +1,7 @@
 package io.github.wiiznokes.gitnote
 
 import io.github.wiiznokes.gitnote.manager.findMatches
+import io.github.wiiznokes.gitnote.manager.markdownPreviewFindOrdinal
 import io.github.wiiznokes.gitnote.manager.fractionOffset
 import io.github.wiiznokes.gitnote.manager.offsetFraction
 import io.github.wiiznokes.gitnote.manager.parseOutline
@@ -66,6 +67,32 @@ class EditorToolsTest {
         assertEquals("baz bar baz", text)
         assertEquals(2, count)
         assertEquals("abc" to 0, replaceAllMatches("abc", "x", "y"))
+    }
+
+    @Test
+    fun `preview find ordinal skips non-rendered matches`() {
+        val content = """
+            ---
+            title: git
+            ---
+            git one
+            ```
+            git in fence
+            ```
+            `git` span and [x](https://git.example) link
+            git two
+        """.trimIndent()
+        val matches = findMatches(content, "git")
+        // frontmatter, one, fence, span, link destination, two
+        assertEquals(6, matches.size)
+        assertEquals(-1, markdownPreviewFindOrdinal(content, matches, 0))
+        assertEquals(0, markdownPreviewFindOrdinal(content, matches, 1))
+        assertEquals(-1, markdownPreviewFindOrdinal(content, matches, 2))
+        assertEquals(-1, markdownPreviewFindOrdinal(content, matches, 3))
+        assertEquals(-1, markdownPreviewFindOrdinal(content, matches, 4))
+        // the last painted occurrence is ordinal 1, not source index 5
+        assertEquals(1, markdownPreviewFindOrdinal(content, matches, 5))
+        assertEquals(-1, markdownPreviewFindOrdinal(content, matches, -1))
     }
 
     @Test
