@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.24]
+
 ### Fixed
 
 - find bar redesigned: wide query field, clear match count, compact "Aa" match-case toggle, 48dp previous/next/close buttons on their own row, surface background; the fast-scroll thumb no longer covers the find buttons, and the query field takes focus with the keyboard when find opens
