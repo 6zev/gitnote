@@ -5,6 +5,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- find bar redesigned: wide query field, clear match count, compact "Aa" match-case toggle, 48dp previous/next/close buttons on their own row, surface background; the fast-scroll thumb no longer covers the find buttons, and the query field takes focus with the keyboard when find opens
+- find now highlights every match (current match in orange) in markdown read preview and in both editors, not only in code read mode; closing find clears the highlight everywhere
+
 ## [26.12.23]
 
 ### Fixed
