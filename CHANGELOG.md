@@ -5,6 +5,14 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- find in edit mode no longer steals focus from the query field when it jumps to a match (auto-jump, previous/next, Search, replace): typing more query text edits the query instead of replacing the selected match in the document; closing find returns focus to the editor at the current match
+- clearing the find query or toggling match-case now always clears/updates the highlight in the code editor instead of leaving stale spans
+- markdown preview current-match (orange) ordinal now counts only painted occurrences, so matches in frontmatter, code fences, code spans and link destinations no longer shift it onto the wrong match; a query containing markdown syntax highlights its visible text in the preview
+- replacing the last match stays at the end on the new last match instead of teleporting back to the first
+- replace all uses the settled (debounced) query, is disabled while the query is still settling, and computes in the background as one undo step
+
 ## [26.12.24]
 
 ### Fixed

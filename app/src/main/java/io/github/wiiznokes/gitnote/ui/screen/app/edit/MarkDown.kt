@@ -60,6 +60,7 @@ import io.github.wiiznokes.gitnote.manager.NOTE_LINK_SCHEME
 import io.github.wiiznokes.gitnote.manager.TAG_LINK_SCHEME
 import io.github.wiiznokes.gitnote.manager.WikiResolution
 import io.github.wiiznokes.gitnote.manager.decodeLinkPayload
+import io.github.wiiznokes.gitnote.manager.markdownPreviewFindOrdinal
 import io.github.wiiznokes.gitnote.manager.parseTags
 import io.github.wiiznokes.gitnote.manager.parseWikiLinks
 import io.github.wiiznokes.gitnote.manager.preprocessForPreview
@@ -235,7 +236,19 @@ fun MarkDownContent(
                         imageTransformer = imageTransformer,
                         findQuery = findHighlight?.query ?: "",
                         findCaseSensitive = findHighlight?.caseSensitive ?: false,
-                        findCurrentIndex = findHighlight?.currentIndex ?: -1,
+                        // orange ordinal among painted occurrences:
+                        // source matches in frontmatter/fences/code
+                        // spans/link destinations are counted by the
+                        // find bar but never painted in the preview
+                        findCurrentIndex = if (findHighlight == null) {
+                            -1
+                        } else {
+                            markdownPreviewFindOrdinal(
+                                    text,
+                                    findHighlight.matches,
+                                    findHighlight.currentIndex,
+                                )
+                        },
                     )
                 }
             }

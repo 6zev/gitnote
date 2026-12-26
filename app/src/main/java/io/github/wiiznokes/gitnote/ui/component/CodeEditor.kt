@@ -125,13 +125,17 @@ class CodeEditorState {
         et.invalidate()
     }
 
-    /** Move caret to [offset] and scroll its line to the top. */
-    fun scrollToOffset(offset: Int, length: Int = 0) {
+    /**
+     * Move caret to [offset] and scroll its line to the top. Find jumps
+     * pass [requestFocus] = false so focus stays in the find query
+     * field and typing cannot replace the selected match.
+     */
+    fun scrollToOffset(offset: Int, length: Int = 0, requestFocus: Boolean = true) {
         val et = editText ?: return
         val textLength = et.text?.length ?: 0
         val start = offset.coerceIn(0, textLength)
         val end = (offset + length).coerceIn(start, textLength)
-        et.requestFocus()
+        if (requestFocus) et.requestFocus()
         et.setSelection(start, end)
         val layout = et.layout ?: return
         val line = layout.getLineForOffset(start)
@@ -323,6 +327,12 @@ fun CodeEditor(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    // Read find state in composition, not only inside the AndroidView
+    // update lambda: reads there do not subscribe, so clearing the
+    // query or toggling match-case left stale highlight spans behind
+    // whenever nothing else recomposed the editor.
+    val findMatches = state.findMatches
+    val findCurrent = state.currentMatch
 
     AndroidView(
         modifier = modifier,
@@ -443,9 +453,7 @@ fun CodeEditor(
                 setApplying(false)
             }
             // Find highlight spans (few, unlike the retired syntax spans).
-            val findMatches = state.findMatches
-            val findCurrent = state.currentMatch
-            if (findMatches !== editText.appliedFindMatches ||
+            if (findMatches != editText.appliedFindMatches ||
                 findCurrent != editText.appliedFindCurrent || textDiffers
             ) {
                 editText.appliedFindMatches = findMatches

@@ -104,6 +104,91 @@ fun findMatches(
     return matches
 }
 
+/**
+ * Ordinal of match [currentIndex] among the matches the markdown preview
+ * actually highlights, or -1 when the current match itself is not
+ * highlighted there.
+ *
+ * The find bar counts matches in the source text, but the preview
+ * annotator only sees rendered TEXT nodes: matches inside frontmatter
+ * (hidden), fenced code, inline code spans, link destinations and HTML
+ * tags are counted by the bar yet never painted. Using the source
+ * ordinal for the orange current match therefore painted the wrong
+ * occurrence after any such match. Excluding matches that start in a
+ * non-rendered range keeps the orange ordinal aligned with the painted
+ * occurrences. Remaining limit: a query that itself contains markdown
+ * syntax (e.g. `**git**`) matches source text spanning syntax the
+ * renderer eats, so its preview occurrence can still be ambiguous.
+ */
+fun markdownPreviewFindOrdinal(
+    content: String,
+    matches: List<IntRange>,
+    currentIndex: Int,
+): Int {
+    if (currentIndex !in matches.indices) return -1
+    val hidden = markdownNonRenderedRanges(content)
+    fun isHidden(match: IntRange) = hidden.any { match.first in it }
+    if (isHidden(matches[currentIndex])) return -1
+    return matches.take(currentIndex).count { !isHidden(it) }
+}
+
+/** Source ranges the markdown preview does not paint as TEXT nodes. */
+private fun markdownNonRenderedRanges(content: String): List<IntRange> {
+    val ranges = mutableListOf<IntRange>()
+    var pos = 0
+    parseFrontmatter(content)?.let {
+        if (it.bodyStart > 0) ranges.add(0 until it.bodyStart)
+        pos = it.bodyStart
+    }
+    var inFence = false
+    var fenceStart = -1
+    while (pos < content.length) {
+        val lineEnd = content.indexOf('\n', pos)
+            .let { if (it < 0) content.length else it }
+        val nextPos = minOf(lineEnd + 1, content.length)
+        val line = content.substring(pos, lineEnd)
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+            if (inFence) {
+                ranges.add(fenceStart until nextPos)
+                inFence = false
+            } else {
+                inFence = true
+                fenceStart = pos
+            }
+        } else if (!inFence) {
+            // inline code spans: rendered, but not as TEXT nodes
+            var tick = line.indexOf('`')
+            while (tick >= 0) {
+                val close = line.indexOf('`', tick + 1)
+                if (close < 0) break
+                ranges.add(pos + tick until pos + close + 1)
+                tick = line.indexOf('`', close + 1)
+            }
+            // link/image destinations: ](destination)
+            var bracket = line.indexOf("](")
+            while (bracket >= 0) {
+                val close = line.indexOf(')', bracket + 2)
+                if (close < 0) break
+                ranges.add(pos + bracket + 2 until pos + close)
+                bracket = line.indexOf("](", close + 1)
+            }
+            // HTML tags
+            var tag = line.indexOf('<')
+            while (tag >= 0) {
+                val close = line.indexOf('>', tag + 1)
+                if (close < 0) break
+                ranges.add(pos + tag until pos + close + 1)
+                tag = line.indexOf('<', close + 1)
+            }
+        }
+        if (lineEnd >= content.length) break
+        pos = nextPos
+    }
+    if (inFence) ranges.add(fenceStart until content.length)
+    return ranges
+}
+
 /** Replace every occurrence; returns the new text and the replace count. */
 fun replaceAllMatches(
     content: String,

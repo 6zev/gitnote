@@ -260,8 +260,15 @@ fun EditScreen(
         onDispose { hideKeyboard() }
     }
 
-    /** Jump to a char offset: caret in the editor, fraction in preview. */
-    fun jumpToOffset(offset: Int, length: Int = 0) {
+    /**
+     * Jump to a char offset: caret in the editor, fraction in preview.
+     * Find jumps pass [focusEditor] = false: the selection still marks
+     * the current match and scrolls it into view, but focus stays in
+     * the find query field, so typing more query text can never
+     * replace the selected match in the document. Focus returns to
+     * the editor when the find bar closes.
+     */
+    fun jumpToOffset(offset: Int, length: Int = 0, focusEditor: Boolean = true) {
         if (isReadOnlyModeActive && vm is MarkDownVM) {
             val textLength = vm.content.value.text.length
             val fraction = offsetFraction(offset, textLength)
@@ -278,13 +285,15 @@ fun EditScreen(
             vm.setSelection(TextRange(offset, offset + length))
         } else if (isCodeEditor) {
             vm.setSelection(TextRange(offset, offset + length))
-            codeEditorState.scrollToOffset(offset, length)
+            codeEditorState.scrollToOffset(
+                offset, length, requestFocus = focusEditor
+            )
         } else {
             vm.setSelection(TextRange(offset, offset + length))
             editorScrollTracker.reconcileSelection(
                 TextRange(offset, offset + length)
             )
-            textFocusRequester.requestFocus()
+            if (focusEditor) textFocusRequester.requestFocus()
         }
     }
 
@@ -714,7 +723,9 @@ fun EditScreen(
                 FindReplaceBar(
                     vm = vm,
                     isReadOnlyModeActive = isReadOnlyModeActive,
-                    onJump = ::jumpToOffset,
+                    onJump = { offset, length ->
+                        jumpToOffset(offset, length, focusEditor = false)
+                    },
                     onMatchesChanged = { found, current, index, query, caseSensitive ->
                         findHighlight.update(found, current, index, query, caseSensitive)
                         codeViewerState.findMatches = found
@@ -729,6 +740,15 @@ fun EditScreen(
                         codeViewerState.currentMatch = null
                         codeEditorState.findMatches = emptyList()
                         codeEditorState.currentMatch = null
+                        // hand focus back to the editor at the current
+                        // match selection; read mode never takes focus
+                        if (!isReadOnlyModeActive) {
+                            if (isCodeEditor) {
+                                codeEditorState.requestFocus()
+                            } else {
+                                textFocusRequester.requestFocus()
+                            }
+                        }
                     },
                     onReplaced = { count ->
                         uiHelper.makeToast(
@@ -1116,31 +1136,58 @@ private fun FindReplaceBar(
         delay(200)
         value = query
     }
-    val matches by produceState<List<IntRange>>(
-        initialValue = emptyList(),
+    // Matches carry the query/case they were computed for, so a stale
+    // list from the previous query is never treated as settled.
+    val matchResult by produceState(
+        initialValue = ("" to false) to emptyList<IntRange>(),
         text,
         debouncedQuery,
         caseSensitive,
     ) {
-        value = withContext(Dispatchers.Default) {
+        val computed = withContext(Dispatchers.Default) {
             findMatches(text, debouncedQuery, caseSensitive)
         }
+        value = (debouncedQuery to caseSensitive) to computed
     }
+    val matches = matchResult.second
+    val matchesSettled = matchResult.first == (debouncedQuery to caseSensitive)
+    var replacing by remember { mutableStateOf(false) }
 
     val selection = vm.selection.value
     val currentIndex = matches.indexOfFirst {
         it.first == selection.min && it.last + 1 == selection.max
     }
 
+    // Clearing the query clears the highlight at once, not after the
+    // debounce + rescan round trip.
+    LaunchedEffect(query) {
+        if (query.isEmpty()) {
+            onMatchesChanged(emptyList(), null, -1, "", caseSensitive)
+        }
+    }
+
     // Report matches for highlighting and jump to the first match as
-    // soon as the query settles, instead of sitting at 0/N.
-    LaunchedEffect(matches) {
+    // soon as the query settles, instead of sitting at 0/N. The
+    // auto-jump fires once per settled query/case pair only: matches
+    // also change when the document is edited (replace), and jumping
+    // then teleported from the last match back to the first.
+    var autoJumpedFor by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    LaunchedEffect(matches, debouncedQuery, caseSensitive) {
         val current = matches.getOrNull(currentIndex)
         onMatchesChanged(matches, current, currentIndex, debouncedQuery, caseSensitive)
-        if (matches.isNotEmpty() && currentIndex < 0 && debouncedQuery.isNotEmpty()) {
-            val first = matches.firstOrNull { it.first >= selection.min }
-                ?: matches.first()
-            onJump(first.first, first.last + 1 - first.first)
+        val key = debouncedQuery to caseSensitive
+        if (matchesSettled && debouncedQuery.isNotEmpty() &&
+            autoJumpedFor != key
+        ) {
+            autoJumpedFor = key
+            if (matches.isNotEmpty() && currentIndex < 0) {
+                val first = matches.firstOrNull { it.first >= selection.min }
+                    ?: matches.first()
+                onJump(first.first, first.last + 1 - first.first)
+                // jump selects the match in the document; focus must
+                // stay in the query field so typing edits the query
+                queryFocusRequester.requestFocus()
+            }
         }
     }
     LaunchedEffect(currentIndex, matches) {
@@ -1154,12 +1201,14 @@ private fun FindReplaceBar(
         if (matches.isEmpty()) return
         val next = matches.firstOrNull { it.first > selection.min } ?: matches.first()
         onJump(next.first, next.last + 1 - next.first)
+        queryFocusRequester.requestFocus()
     }
 
     fun jumpPrevious() {
         if (matches.isEmpty()) return
         val previous = matches.lastOrNull { it.first < selection.min } ?: matches.last()
         onJump(previous.first, previous.last + 1 - previous.first)
+        queryFocusRequester.requestFocus()
     }
 
     Surface(
@@ -1256,19 +1305,40 @@ private fun FindReplaceBar(
                             val delta =
                                 replacement.length - (match.last + 1 - match.first)
                             val next = matches.getOrNull(currentIndex + 1)
-                            if (next != null) {
-                                onJump(next.first + delta, next.last + 1 - next.first)
+                            val previous = matches.getOrNull(currentIndex - 1)
+                            when {
+                                next != null -> onJump(
+                                    next.first + delta,
+                                    next.last + 1 - next.first,
+                                )
+                                // replaced the last match: stay at the
+                                // end on the new last match instead of
+                                // teleporting back to the first one
+                                previous != null -> onJump(
+                                    previous.first,
+                                    previous.last + 1 - previous.first,
+                                )
                             }
+                            queryFocusRequester.requestFocus()
                         },
                     ) {
                         Text(stringResource(R.string.replace_one))
                     }
                     TextButton(
-                        enabled = matches.isNotEmpty(),
+                        // only the settled query may replace: the raw
+                        // query can be ahead of the debounced matches
+                        // the count/highlight describe
+                        enabled = matches.isNotEmpty() && matchesSettled &&
+                            query == debouncedQuery && !replacing,
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
-                            val count = vm.replaceAll(query, replacement, caseSensitive)
-                            if (count > 0) onReplaced(count)
+                            replacing = true
+                            vm.replaceAll(
+                                debouncedQuery, replacement, caseSensitive
+                            ) { count ->
+                                replacing = false
+                                if (count > 0) onReplaced(count)
+                            }
                         },
                     ) {
                         Text(stringResource(R.string.replace_all))

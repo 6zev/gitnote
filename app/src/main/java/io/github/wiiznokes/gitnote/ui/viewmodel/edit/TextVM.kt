@@ -444,16 +444,35 @@ open class TextVM() : ViewModel() {
         }
     }
 
-    /** Replace every occurrence as a single undo step; returns the count. */
-    fun replaceAll(query: String, replacement: String, caseSensitive: Boolean): Int {
-        val current = _content.value
-        val (newText, count) = replaceAllMatches(
-            current.text, query, replacement, caseSensitive,
-        )
-        if (count == 0) return 0
-        val caret = _selection.value.start.coerceIn(0, newText.length)
-        applyTextChange(TextFieldValue(text = newText, selection = TextRange(caret)))
-        return count
+    /**
+     * Replace every occurrence as a single undo step. The scan/rebuild
+     * runs on a background dispatcher (a short query in a huge note is
+     * unbounded work for the main thread); the result is applied only
+     * if the text did not change while computing, so a stale result can
+     * never overwrite newer edits. [onDone] receives the count (0 when
+     * nothing matched or the text moved on).
+     */
+    fun replaceAll(
+        query: String,
+        replacement: String,
+        caseSensitive: Boolean,
+        onDone: (Int) -> Unit,
+    ) {
+        val snapshot = _content.value.text
+        viewModelScope.launch {
+            val (newText, count) = withContext(Dispatchers.Default) {
+                replaceAllMatches(snapshot, query, replacement, caseSensitive)
+            }
+            if (count == 0 || _content.value.text != snapshot) {
+                onDone(0)
+                return@launch
+            }
+            val caret = _selection.value.start.coerceIn(0, newText.length)
+            applyTextChange(
+                TextFieldValue(text = newText, selection = TextRange(caret))
+            )
+            onDone(count)
+        }
     }
 
     fun undo() {
