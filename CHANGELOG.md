@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [26.12.25]
+
 ### Fixed
 
 - find in edit mode no longer steals focus from the query field when it jumps to a match (auto-jump, previous/next, Search, replace): typing more query text edits the query instead of replacing the selected match in the document; closing find returns focus to the editor at the current match
