@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +46,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,6 +110,8 @@ import io.github.wiiznokes.gitnote.ui.component.CodeViewerFastScroll
 import io.github.wiiznokes.gitnote.ui.component.CodeViewerState
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
 import io.github.wiiznokes.gitnote.ui.component.FastScrollThumb
+import io.github.wiiznokes.gitnote.ui.component.FindHighlightState
+import io.github.wiiznokes.gitnote.ui.component.FindHighlightTransformation
 import io.github.wiiznokes.gitnote.ui.component.RequestConfirmationDialog
 import io.github.wiiznokes.gitnote.ui.component.SimpleIcon
 import io.github.wiiznokes.gitnote.ui.destination.EditParams
@@ -228,6 +234,9 @@ fun EditScreen(
         extension.isCode()
 
     var showFind by rememberSaveable { mutableStateOf(false) }
+    val findHighlight = remember(vm.previousNote.relativePath) {
+        FindHighlightState()
+    }
     var showOutline by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -625,6 +634,7 @@ fun EditScreen(
                             },
                             previewScrollState = previewScrollState,
                             editorScrollTracker = editorScrollTracker,
+                            findHighlight = findHighlight,
                         )
                     }
 
@@ -649,13 +659,18 @@ fun EditScreen(
                                 isReadOnlyModeActive = isReadOnlyModeActive,
                                 textContent = vm.content,
                                 scrollTracker = editorScrollTracker,
+                                findHighlight = findHighlight,
                             )
                         }
                     }
                 }
 
-                // draggable fast-scroll thumb on the right edge of the file
-                if (isReadOnlyModeActive && vm is MarkDownVM) {
+                // draggable fast-scroll thumb on the right edge of the file;
+                // hidden while find is open so its hit strip cannot cover
+                // the find bar buttons
+                if (showFind) {
+                    // no thumb
+                } else if (isReadOnlyModeActive && vm is MarkDownVM) {
                     PreviewFastScroll(
                         scrollState = previewScrollState,
                         modifier = Modifier
@@ -700,14 +715,20 @@ fun EditScreen(
                     vm = vm,
                     isReadOnlyModeActive = isReadOnlyModeActive,
                     onJump = ::jumpToOffset,
-                    onMatchesChanged = { found, current ->
+                    onMatchesChanged = { found, current, index, query, caseSensitive ->
+                        findHighlight.update(found, current, index, query, caseSensitive)
                         codeViewerState.findMatches = found
                         codeViewerState.currentMatch = current
+                        codeEditorState.findMatches = found
+                        codeEditorState.currentMatch = current
                     },
                     onClose = {
                         showFind = false
+                        findHighlight.clear()
                         codeViewerState.findMatches = emptyList()
                         codeViewerState.currentMatch = null
+                        codeEditorState.findMatches = emptyList()
+                        codeEditorState.currentMatch = null
                     },
                     onReplaced = { count ->
                         uiHelper.makeToast(
@@ -786,6 +807,7 @@ fun GenericTextField(
     isReadOnlyModeActive: Boolean = false,
     textContent: State<TextFieldValue>,
     scrollTracker: EditorScrollTracker,
+    findHighlight: FindHighlightState? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -857,7 +879,15 @@ fun GenericTextField(
             textStyle = textStyle,
             keyboardActions = keyboardActions,
             readOnly = isReadOnlyModeActive,
-            visualTransformation = VisualTransformation.None,
+            visualTransformation = if (
+                findHighlight != null && findHighlight.matches.isNotEmpty()
+            ) {
+                FindHighlightTransformation(
+                    findHighlight.matches, findHighlight.current
+                )
+            } else {
+                VisualTransformation.None
+            },
             cursorBrush = SolidColor(colorScheme.primary),
             onTextLayout = { result ->
                 scrollTracker.onTextLayout(result, textContent.value.selection)
@@ -1066,11 +1096,18 @@ private fun FindReplaceBar(
     vm: TextVM,
     isReadOnlyModeActive: Boolean,
     onJump: (offset: Int, length: Int) -> Unit,
-    onMatchesChanged: (List<IntRange>, IntRange?) -> Unit = { _, _ -> },
+    onMatchesChanged: (List<IntRange>, IntRange?, Int, String, Boolean) -> Unit =
+        { _, _, _, _, _ -> },
     onClose: () -> Unit,
     onReplaced: (Int) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    val queryFocusRequester = remember { FocusRequester() }
+    val findKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        queryFocusRequester.requestFocus()
+        findKeyboard?.show()
+    }
     var replacement by rememberSaveable { mutableStateOf("") }
     var caseSensitive by rememberSaveable { mutableStateOf(false) }
 
@@ -1099,7 +1136,7 @@ private fun FindReplaceBar(
     // soon as the query settles, instead of sitting at 0/N.
     LaunchedEffect(matches) {
         val current = matches.getOrNull(currentIndex)
-        onMatchesChanged(matches, current)
+        onMatchesChanged(matches, current, currentIndex, debouncedQuery, caseSensitive)
         if (matches.isNotEmpty() && currentIndex < 0 && debouncedQuery.isNotEmpty()) {
             val first = matches.firstOrNull { it.first >= selection.min }
                 ?: matches.first()
@@ -1107,7 +1144,10 @@ private fun FindReplaceBar(
         }
     }
     LaunchedEffect(currentIndex, matches) {
-        onMatchesChanged(matches, matches.getOrNull(currentIndex))
+        onMatchesChanged(
+            matches, matches.getOrNull(currentIndex), currentIndex,
+            debouncedQuery, caseSensitive,
+        )
     }
 
     fun jumpNext() {
@@ -1122,88 +1162,117 @@ private fun FindReplaceBar(
         onJump(previous.first, previous.last + 1 - previous.first)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.find_hint)) },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    imeAction = androidx.compose.ui.text.input.ImeAction.Search,
-                ),
-                keyboardActions = KeyboardActions(onSearch = { jumpNext() }),
-            )
-            Text(
-                text = when {
-                    debouncedQuery.isEmpty() -> ""
-                    matches.isEmpty() -> stringResource(R.string.find_no_matches)
-                    else -> stringResource(
-                        R.string.find_match_count,
-                        if (currentIndex >= 0) currentIndex + 1 else 0,
-                        matches.size,
-                    )
-                },
-                style = MaterialTheme.typography.labelMedium,
-            )
-            FilterChip(
-                selected = caseSensitive,
-                onClick = { caseSensitive = !caseSensitive },
-                label = { Text(stringResource(R.string.match_case)) },
-            )
-            IconButton(onClick = ::jumpPrevious, enabled = matches.isNotEmpty()) {
-                SimpleIcon(imageVector = Icons.Default.KeyboardArrowUp)
-            }
-            IconButton(onClick = ::jumpNext, enabled = matches.isNotEmpty()) {
-                SimpleIcon(imageVector = Icons.Default.KeyboardArrowDown)
-            }
-            IconButton(onClick = onClose) {
-                SimpleIcon(imageVector = Icons.Default.Close)
-            }
-        }
-        if (!isReadOnlyModeActive) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp),
             ) {
                 TextField(
-                    value = replacement,
-                    onValueChange = { replacement = it },
-                    modifier = Modifier.weight(1f),
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(queryFocusRequester),
                     singleLine = true,
-                    placeholder = { Text(stringResource(R.string.replace_hint)) },
+                    placeholder = { Text(stringResource(R.string.find_hint)) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                    ),
+                    keyboardActions = KeyboardActions(onSearch = { jumpNext() }),
                 )
-                TextButton(
-                    enabled = currentIndex >= 0,
-                    onClick = {
-                        val match = matches[currentIndex]
-                        vm.replaceRange(match.first, match.last + 1, replacement)
-                        // land on the following match (shifted by the edit)
-                        val delta = replacement.length - (match.last + 1 - match.first)
-                        val next = matches.getOrNull(currentIndex + 1)
-                        if (next != null) {
-                            onJump(next.first + delta, next.last + 1 - next.first)
-                        }
+                Text(
+                    text = when {
+                        debouncedQuery.isEmpty() -> ""
+                        matches.isEmpty() -> stringResource(R.string.find_no_matches)
+                        else -> stringResource(
+                            R.string.find_match_count,
+                            if (currentIndex >= 0) currentIndex + 1 else 0,
+                            matches.size,
+                        )
                     },
-                ) {
-                    Text(stringResource(R.string.replace_one))
-                }
-                TextButton(
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.widthIn(min = 44.dp),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                FilterChip(
+                    selected = caseSensitive,
+                    onClick = { caseSensitive = !caseSensitive },
+                    label = { Text("Aa") },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = ::jumpPrevious,
                     enabled = matches.isNotEmpty(),
-                    onClick = {
-                        val count = vm.replaceAll(query, replacement, caseSensitive)
-                        if (count > 0) onReplaced(count)
-                    },
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Text(stringResource(R.string.replace_all))
+                    SimpleIcon(imageVector = Icons.Default.KeyboardArrowUp)
+                }
+                IconButton(
+                    onClick = ::jumpNext,
+                    enabled = matches.isNotEmpty(),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    SimpleIcon(imageVector = Icons.Default.KeyboardArrowDown)
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+                    SimpleIcon(imageVector = Icons.Default.Close)
+                }
+            }
+            if (!isReadOnlyModeActive) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(
+                        start = 12.dp, end = 8.dp, bottom = 8.dp
+                    ),
+                ) {
+                    TextField(
+                        value = replacement,
+                        onValueChange = { replacement = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        placeholder = {
+                            Text(stringResource(R.string.replace_hint))
+                        },
+                    )
+                    TextButton(
+                        enabled = currentIndex >= 0,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            val match = matches[currentIndex]
+                            vm.replaceRange(match.first, match.last + 1, replacement)
+                            val delta =
+                                replacement.length - (match.last + 1 - match.first)
+                            val next = matches.getOrNull(currentIndex + 1)
+                            if (next != null) {
+                                onJump(next.first + delta, next.last + 1 - next.first)
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.replace_one))
+                    }
+                    TextButton(
+                        enabled = matches.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            val count = vm.replaceAll(query, replacement, caseSensitive)
+                            if (count > 0) onReplaced(count)
+                        },
+                    ) {
+                        Text(stringResource(R.string.replace_all))
+                    }
                 }
             }
         }

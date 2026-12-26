@@ -44,6 +44,10 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownExtendedSpans
 import com.mikepenz.markdown.model.markdownInlineContent
 import com.mikepenz.markdown.model.markdownPadding
+import io.github.wiiznokes.gitnote.ui.component.FindCurrentColor
+import io.github.wiiznokes.gitnote.ui.component.FindMatchColor
+import org.intellij.markdown.MarkdownTokenTypes
+import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.flavours.MarkdownFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
@@ -225,6 +229,9 @@ fun markdownTypographyScaled(
 fun MarkdownPreview(
     content: String,
     imageTransformer: ImageTransformer,
+    findQuery: String = "",
+    findCaseSensitive: Boolean = false,
+    findCurrentIndex: Int = -1,
 ) {
     val flavour = remember { GFMFlavourDescriptor() }
     val parser = remember(flavour) {
@@ -240,6 +247,57 @@ fun MarkdownPreview(
         })
     }
     val referenceLinkHandler = remember { ReferenceLinkHandlerImpl() }
+    // Find highlight: the annotator sees each rendered TEXT node, so
+    // occurrences are found in the text the reader actually sees
+    // (markdown syntax the renderer eats never shifts the highlight).
+    // The current match is the occurrence with the same ordinal the
+    // find bar reports for the source text; for plain text (the common
+    // case) the ordinals line up exactly.
+    val annotator = remember(findQuery, findCaseSensitive, findCurrentIndex, content) {
+        if (findQuery.isEmpty()) {
+            markdownAnnotator()
+        } else {
+            var occurrence = -1
+            markdownAnnotator { nodeContent, child ->
+                if (child.type != MarkdownTokenTypes.TEXT) {
+                    false
+                } else {
+                    val nodeText = child.getTextInNode(nodeContent).toString()
+                    var from = 0
+                    var appended = 0
+                    while (true) {
+                        val at = nodeText.indexOf(
+                            findQuery, from, ignoreCase = !findCaseSensitive
+                        )
+                        if (at < 0) break
+                        occurrence++
+                        append(nodeText.substring(appended, at))
+                        val isCurrent = occurrence == findCurrentIndex
+                        pushStyle(
+                            SpanStyle(
+                                background = if (isCurrent) {
+                                    FindCurrentColor
+                                } else {
+                                    FindMatchColor
+                                },
+                                color = if (isCurrent) {
+                                    androidx.compose.ui.graphics.Color.Black
+                                } else {
+                                    androidx.compose.ui.graphics.Color.Unspecified
+                                },
+                            )
+                        )
+                        append(nodeText.substring(at, at + findQuery.length))
+                        pop()
+                        appended = at + findQuery.length
+                        from = appended
+                    }
+                    append(nodeText.substring(appended))
+                    true
+                }
+            }
+        }
+    }
     MarkdownCustomInner(
         content = content,
         typography = markdownTypography(),
@@ -248,6 +306,7 @@ fun MarkdownPreview(
         parser = parser,
         imageTransformer = imageTransformer,
         components = components,
+        annotator = annotator,
         referenceLinkHandler = referenceLinkHandler,
     )
 }

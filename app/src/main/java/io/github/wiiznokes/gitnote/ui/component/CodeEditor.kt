@@ -5,6 +5,9 @@ import android.graphics.Typeface
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -41,6 +44,10 @@ class CodeEditorState {
 
     /** Fraction to restore once the editor first lays out (unlocking). */
     var pendingFraction: Float? = null
+
+    // Find-in-file highlight, set by the find bar.
+    var findMatches: List<IntRange> by mutableStateOf(emptyList())
+    var currentMatch: IntRange? by mutableStateOf(null)
 
     internal fun attach(editText: EditText) {
         this.editText = editText
@@ -158,6 +165,8 @@ private class CodeEditText(context: Context) : EditText(context) {
     var lastBackgroundArgb: Int = 0
     var lastTextArgb: Int = 0
     var lastSelectionArgb: Int = 0
+    var appliedFindMatches: List<IntRange>? = null
+    var appliedFindCurrent: IntRange? = null
 
     // Touch scrolling like MT Manager/QuickEdit: a vertical drag scrolls
     // the content with fling. Plain EditText eats the drag to move the
@@ -432,6 +441,40 @@ fun CodeEditor(
                     .coerceIn(start, value.text.length)
                 editText.setSelection(start, end)
                 setApplying(false)
+            }
+            // Find highlight spans (few, unlike the retired syntax spans).
+            val findMatches = state.findMatches
+            val findCurrent = state.currentMatch
+            if (findMatches !== editText.appliedFindMatches ||
+                findCurrent != editText.appliedFindCurrent || textDiffers
+            ) {
+                editText.appliedFindMatches = findMatches
+                editText.appliedFindCurrent = findCurrent
+                val editable = editText.text
+                if (editable != null) {
+                    editable.getSpans(0, editable.length, BackgroundColorSpan::class.java)
+                        .forEach { editable.removeSpan(it) }
+                    editable.getSpans(0, editable.length, ForegroundColorSpan::class.java)
+                        .forEach { editable.removeSpan(it) }
+                    for (match in findMatches) {
+                        val start = match.first.coerceIn(0, editable.length)
+                        val end = (match.last + 1).coerceIn(start, editable.length)
+                        if (end <= start) continue
+                        val isCurrent = match == findCurrent
+                        editable.setSpan(
+                            BackgroundColorSpan(
+                                if (isCurrent) 0xFFFF9800.toInt() else 0x66FFEB3B
+                            ),
+                            start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                        if (isCurrent) {
+                            editable.setSpan(
+                                ForegroundColorSpan(0xFF000000.toInt()),
+                                start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                            )
+                        }
+                    }
+                }
             }
         },
     )

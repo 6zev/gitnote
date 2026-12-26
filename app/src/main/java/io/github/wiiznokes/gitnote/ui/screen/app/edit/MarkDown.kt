@@ -64,6 +64,7 @@ import io.github.wiiznokes.gitnote.manager.parseTags
 import io.github.wiiznokes.gitnote.manager.parseWikiLinks
 import io.github.wiiznokes.gitnote.manager.preprocessForPreview
 import io.github.wiiznokes.gitnote.ui.component.EditorScrollTracker
+import io.github.wiiznokes.gitnote.ui.component.FindHighlightState
 import io.github.wiiznokes.gitnote.ui.component.FullScreenImage
 import io.github.wiiznokes.gitnote.ui.component.LocalImageTransformer
 import io.github.wiiznokes.gitnote.ui.component.openAttachmentExternal
@@ -96,6 +97,7 @@ fun MarkDownContent(
     onOpenTag: (String) -> Unit = {},
     previewScrollState: ScrollState,
     editorScrollTracker: EditorScrollTracker,
+    findHighlight: FindHighlightState? = null,
 ) {
     if (!isReadOnlyModeActive) {
         GenericTextField(
@@ -104,6 +106,7 @@ fun MarkDownContent(
             onFinished = onFinished,
             textContent = textContent,
             scrollTracker = editorScrollTracker,
+            findHighlight = findHighlight,
         )
         return
     }
@@ -230,6 +233,9 @@ fun MarkDownContent(
                     MarkdownPreview(
                         content = previewContent,
                         imageTransformer = imageTransformer,
+                        findQuery = findHighlight?.query ?: "",
+                        findCaseSensitive = findHighlight?.caseSensitive ?: false,
+                        findCurrentIndex = findHighlight?.currentIndex ?: -1,
                     )
                 }
             }
